@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
+	"crypto/subtle"
 	"errors"
 	"net/http"
 	"strings"
@@ -55,16 +55,7 @@ func verifyPassword(encoded, password string) bool {
 	return subtleCompare(actual, expected)
 }
 
-func subtleCompare(a, b []byte) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	var diff byte
-	for i := range a {
-		diff |= a[i] ^ b[i]
-	}
-	return diff == 0
-}
+func subtleCompare(a, b []byte) bool { return subtle.ConstantTimeCompare(a, b) == 1 }
 
 func newOpaqueToken() (raw string, digest []byte, err error) {
 	var token [32]byte
@@ -113,7 +104,3 @@ func contextWithPrincipal(r *http.Request, userID string) context.Context {
 
 func bearerExpiry() time.Time { return time.Now().UTC().Add(12 * time.Hour) }
 
-func tokenFingerprint(raw string) string {
-	sum := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(sum[:8])
-}
