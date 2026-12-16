@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/jamil885/JARVIS/internal/migrations"
@@ -49,5 +48,4 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Printf("migrations %s completed\n", os.Args[1])
-	_ = time.Second
 }
