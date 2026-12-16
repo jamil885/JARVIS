@@ -1,0 +1,58 @@
+openapi: 3.1.0
+info:
+  title: JARVIS Core API
+  version: 0.1.0
+  description: Contrato inicial del core Go. Sprint 0 expone salud; las rutas de producto se incorporan en Sprint 1.
+servers:
+  - url: http://127.0.0.1:8080
+paths:
+  /api/v1/health/live:
+    get:
+      operationId: getLiveness
+      summary: Comprueba que el proceso HTTP está vivo
+      responses:
+        '200':
+          description: Proceso activo
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service]
+                properties:
+                  status: { type: string, const: alive }
+                  service: { type: string, const: jarvis-core }
+  /api/v1/health/ready:
+    get:
+      operationId: getReadiness
+      summary: Comprueba que PostgreSQL está disponible
+      responses:
+        '200':
+          description: Dependencias disponibles
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service]
+                properties:
+                  status: { type: string, const: ready }
+                  service: { type: string, const: jarvis-core }
+        '503':
+          description: Dependencia no disponible; el servicio no está listo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+components:
+  schemas:
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id, retryable]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            request_id: { type: string }
+            retryable: { type: boolean }

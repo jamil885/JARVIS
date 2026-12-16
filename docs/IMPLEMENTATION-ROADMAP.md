@@ -1,79 +1,64 @@
 # JARVIS — hoja de implementación
 
 **Base arquitectónica:** ADR-0001 (Go core).  
-**Documentos de producto:** JARVIS-SRS v1.0, SAD v1.0/v1.1, SEC v1.0, DATA v1.0 y API v1.0.  
-**Regla de estado:** un requisito solo se marca como completado cuando existe evidencia reproducible; un diseño o archivo fuente no equivale a una prueba ejecutada.
+**Documentos:** JARVIS-SRS, SAD, SEC, DATA y API.  
+**Regla:** un requisito solo se marca completo con evidencia reproducible; el código sin prueba no equivale a aceptación.
 
 ## Decisiones vinculantes
 
 | Área | Decisión |
 |---|---|
-| Core/backend | Go: API, orquestación, tool registry, políticas y comunicación con nodos |
-| IA especializada | Python opcional, detrás de contratos/adaptadores |
-| Código nativo/performance | C++ solo con necesidad y medición |
-| Datos | PostgreSQL fuente de verdad; pgvector como índice derivado |
+| Core/backend | Go: API, orquestación, tool registry, políticas y nodos |
+| IA especializada | Python opcional detrás de adaptadores |
+| Nativo/performance | C++ solo con necesidad medida |
+| Datos | PostgreSQL fuente de verdad; pgvector índice derivado |
 | Cliente | React + TypeScript |
-| Arquitectura | Monolito modular; no microservicios prematuros |
-| Despliegue | Local primero; híbrido solo con clasificación, autorización y controles de residencia |
-| API | REST JSON bajo `/api/v1`; OpenAPI como contrato |
+| Arquitectura | Monolito modular |
+| Despliegue | Local primero; híbrido bajo clasificación y autorización |
+| API | REST JSON /api/v1, OpenAPI 3.1 |
 | Seguridad | Deny-by-default; el LLM nunca concede permisos |
 
-## Estado observado al iniciar esta rama
+## Estado Sprint 0 — Fundaciones
 
-- PR #3 aporta servidor HTTP Go mínimo, endpoints de salud, request ID, errores JSON y CI Go.
-- FastAPI continúa en el repositorio como implementación de referencia temporal.
-- No hay todavía persistencia funcional de sesiones/mensajes en Go, identidad local, autorización persistente ni proveedor de modelo integrado.
-- El esquema inicial SQL se incorpora en esta rama; aún requiere runner, aplicación contra PostgreSQL y pruebas de integración.
-- No declarar Sprint 0 ni Sprint 1 terminados hasta satisfacer las puertas de calidad de abajo.
-
-## Sprint 0 — Fundaciones
-
-| Entregable | Criterio verificable | Estado al crear esta guía |
+| Entregable | Evidencia / criterio | Estado |
 |---|---|---|
-| ADR Go core | Decisión registrada y reflejada en README | Hecho |
-| Servidor Go mínimo | `go test ./...`, health y CI | Implementado en PR #3; CI Go observado verde |
-| Configuración local PostgreSQL | Compose local, secretos fuera de Git | Infraestructura Compose existente; no revalidada aquí |
-| Esquema versionado | Migraciones up/down, runner Go, tracking/checksum y ciclo up/down probado contra PostgreSQL | SQL y runner implementados en PR #5/#6; CI de integración pendiente de resultado |
-| CI de esquema | Aplicar desde DB vacía, validar idempotencia, versión, rollback y reaplicación | Workflow PostgreSQL 17 añadido en PR #6; ejecución pendiente de resultado |
-| Contratos API | OpenAPI versionado y pruebas de contrato | Pendiente |
-| Lint/tests del componente Python heredado | Ruff y pytest pasan | Pendiente; PR #3 reportó fallos Ruff SIM117 e I001 |
-| Configuración reproducible | Instrucciones probadas desde entorno limpio | Pendiente de ejecución E2E |
+| ADR Go core | ADR-0001 y README alineados | Completado |
+| Servidor HTTP Go | Health, request ID, errores JSON, timeouts HTTP y tests | Implementado; CI Go verde |
+| PostgreSQL local | Compose con publicación loopback y contraseña desde .env | Implementado; prueba en máquina del usuario pendiente |
+| Esquema y runner | SQL up/down, tracking, checksum, advisory lock, transacción por migración | Implementado |
+| CI de migraciones | Aplicar, repetir, rollback y reaplicar en PostgreSQL 17 | El PR pasó; ejecución post-merge falló por HTTP 429 de Docker Hub al descargar la imagen, no por tests. Re-run en curso |
+| Contrato HTTP | OpenAPI 3.1 para liveness/readiness y esquema de error | Añadido en esta rama |
+| Readiness real | Ping PostgreSQL con timeout; 503 si URL ausente o DB inaccesible | Añadido en esta rama; pendiente CI |
+| Python heredado | Ruff y pytest | Verde en CI |
+| Higiene repo | .gitignore y eliminación de Zone.Identifier | Integrado mediante PR #1 |
+| Instalación reproducible | Pasos documentados; ejecución limpia en Windows 11/WSL2 | Pendiente de validar en el equipo destino |
 
-**Salida Sprint 0:** entorno reproducible y CI verde, incluyendo Go, componente Python mantenido temporalmente, PostgreSQL, migraciones y contratos.
+**Puerta de salida Sprint 0:** Go CI, API CI y PostgreSQL Migrations CI verdes en el HEAD final; migraciones probadas sobre DB limpia; documentación y OpenAPI revisados; arranque local repetible. El chequeo WSL2/hardware requiere ejecución en el equipo Windows del propietario y no se puede certificar desde GitHub Actions.
 
 ## Sprint 1 — Core v0.1
 
-Orden recomendado:
+El PR #2 existente no se fusiona tal como está: implementa rutas en FastAPI, introduce una segunda migración de sesiones que duplica el esquema canónico y no está alineado con la decisión de Go core. Sus ideas funcionales pueden reutilizarse, pero la implementación de producto se hará en Go sobre migrations/000001_initial_core_schema.
 
-1. **Identidad local:** primer propietario, credenciales derivadas con algoritmo resistente, rotación/revocación de sesiones; nunca persistir tokens en claro.
-2. **Autenticación HTTP:** middleware Go, identidad en contexto, errores uniformes y límites básicos. No habilitar rutas protegidas sin auth.
-3. **Repositorios PostgreSQL:** interfaces en Go; cada consulta de recursos valida ownership en SQL, no solo en la UI.
-4. **Sesiones y mensajes:** creación, listado/recuperación por ID y orden estable; escrituras transaccionales.
-5. **Auditoría:** eventos de seguridad/operación correlacionados por request_id/trace_id; minimizar metadatos y evitar secretos.
-6. **ModelProvider mock:** interfaz estable y proveedor simulado para probar streaming, errores y recuperación sin depender de una API externa.
-7. **API y contratos:** endpoints de conversación en Go, OpenAPI y pruebas de contrato; FastAPI se mantiene hasta paridad.
-8. **Pruebas E2E:** crear sesión, escribir/leer 10 mensajes, reiniciar servicios y verificar orden e integridad; comprobar aislamiento entre usuarios.
-9. **Retirada gradual de FastAPI:** solo tras equivalencia funcional, pruebas de autorización, contrato e integración.
+| Orden | Entregable | Criterio de aceptación |
+|---|---|---|
+| 1 | Bootstrap del propietario | Primer usuario creado de forma explícita; contraseña con KDF resistente; no hay credenciales por defecto |
+| 2 | Auth middleware Go | Token opaco de alta entropía, digest almacenado, expiración/revocación y fallar cerrado |
+| 3 | Repositorios PostgreSQL | Ownership aplicado en SQL para cada recurso |
+| 4 | Sessions/messages | Crear, listar y recuperar; secuencia monotónica y persistencia transaccional |
+| 5 | Auditoría | Actor, acción, recurso, outcome, request_id/trace_id; sin secretos ni prompts completos |
+| 6 | ModelProvider | Interfaz estable y mock determinista; errores tipados y streaming ordenado |
+| 7 | API/OpenAPI | Contratos de sesiones y mensajes, validación y errores consistentes |
+| 8 | Pruebas E2E | 10 mensajes sobreviven reinicio; aislamiento de usuarios; token ausente/revocado denegado |
+| 9 | Paridad FastAPI | Mantener Python como puente hasta contrato, autorización e integración equivalentes |
 
-### Criterios de aceptación Sprint 1
+### Límites de Sprint 1
 
-- FR-001: sesión autenticada y mensajes con identidad, tiempo y orden; prueba tras reinicio.
-- FR-002/003: streaming con fragmentos ordenados, errores tipados y proveedor intercambiable.
-- FR-004: conversaciones recuperables tras reinicio.
-- FR-005/006: herramientas desconocidas o no autorizadas denegadas; sin efecto externo y con auditoría.
-- FR-008: eventos correlacionados por request_id y trace_id.
-- NFR-001: cero ejecuciones no autorizadas en la suite negativa.
-- NFR-003: ningún mensaje confirmado perdido tras reinicio controlado.
-- NFR-004/005/008: contratos, integración y trazabilidad en CI.
-
-## Fuera de alcance inmediato
-
-No iniciar todavía agentes autónomos, ejecución arbitraria de comandos, control IoT real, sincronización cloud, memoria vectorial productiva ni microservicios. Esas capacidades dependen de identidad, políticas, auditoría y persistencia seguras.
+No habilitar herramientas con efectos externos, agentes autónomos, comandos arbitrarios, IoT real, cloud ni memoria vectorial productiva. La autorización del core debe estar separada del modelo y denegar por defecto.
 
 ## Riesgos y decisiones pendientes
 
-- Definir el flujo exacto de bootstrap del propietario y recuperación de cuenta antes de exponer acceso remoto.
-- Fijar política de retención de auditoría y mensajes antes de producción.
-- Aprobar OpenAPI y esquema de datos completos antes de ampliar Sprint 1.
-- Definir RPO/RTO y probar restauración antes de mover datos fuera del equipo local.
-- Mantener FastAPI solo como puente; evitar mantener dos APIs de producto en paralelo indefinidamente.
+- El bootstrap del propietario será local y explícito; no habrá endpoint público de registro abierto.
+- Definir retención y borrado de mensajes/auditoría antes de producción.
+- Probar backup y restore, y fijar RPO/RTO antes de mover datos fuera del equipo.
+- No ejecutar migraciones automáticamente al iniciar el servidor.
+- No mantener dos APIs de producto en paralelo más allá del período de paridad.
