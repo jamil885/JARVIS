@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -21,12 +20,12 @@ const advisoryLockID int64 = 0x4a41525649534d47
 var migrationName = regexp.MustCompile(`^([0-9]{6})_([a-z0-9_]+)\.(up|down)\.sql$`)
 
 type Migration struct {
-	Version  int64
+	Version int64
 	Name     string
 	UpPath   string
-	DownPath  string
-	UpSQL    []byte
-	DownSQL  []byte
+	DownPath string
+	UpSQL []byte
+	DownSQL []byte
 	Checksum string
 }
 
@@ -213,10 +212,6 @@ func (r Runner) Down(ctx context.Context) error {
 		return fmt.Errorf("commit rollback %06d: %w", version, err)
 	}
 	return nil
-}
-
-func (m Migration) String() string {
-	return fmt.Sprintf("%06d_%s", m.Version, strings.TrimSpace(m.Name))
 }
 
 func DefaultTimeout() time.Duration { return 30 * time.Second }
