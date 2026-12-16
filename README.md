@@ -10,6 +10,17 @@ Basado en JARVIS-SRS v1.0, SAD, SEC, DATA y API v1.0. Cumple parcialmente la pre
 - PostgreSQL + pgvector mediante Docker Compose, accesible solo en localhost.
 - Pruebas automatizadas y flujo CI de ejemplo.
 
+## Documentación
+
+La carpeta [docs/specifications](docs/specifications/README.md) contiene las líneas base de JARVIS. Las revisiones SRS/SAD v1.1 incorporan las capacidades DEV, PENTEST y LEARN como objetivos planificados:
+- [JARVIS-SRS v1.1 — Requisitos](docs/specifications/JARVIS-SRS-v1.1.md)
+- [JARVIS-SAD v1.1 — Arquitectura](docs/specifications/JARVIS-SAD-v1.1.md)
+- [JARVIS-DEV v1.0 — Ingeniería de software](docs/specifications/JARVIS-DEV-v1.0.md)
+- [JARVIS-PENTEST v1.0 — Pentesting autorizado](docs/specifications/JARVIS-PENTEST-v1.0.md)
+- [JARVIS-LEARN v1.0 — Motor de aprendizaje](docs/specifications/JARVIS-LEARN-v1.0.md)
+
+**Importante:** estas especificaciones no significan que las funciones estén implementadas. La aceptación de v0.1 permanece limitada a su DoD original. API, DATA y SEC deberán recibir revisiones coordinadas antes de implementar contratos, persistencia o controles específicos de los nuevos dominios.
+
 ## Requisitos
 Windows 11 + WSL2 Ubuntu (recomendado), Python 3.11+ y Docker compatible con WSL2.
 
@@ -38,6 +49,7 @@ En otra terminal:
 curl http://127.0.0.1:8000/api/v1/health/live
 curl http://127.0.0.1:8000/api/v1/health/ready
 ```
+
 Consultar OpenAPI: http://127.0.0.1:8000/docs
 
 ## Pruebas
