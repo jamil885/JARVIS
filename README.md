@@ -65,7 +65,17 @@ Readiness debe permanecer cerrada (503) hasta que las dependencias reales, inclu
 
 El esquema inicial versionado se encuentra en `migrations/`. La guía de orden, ejecución, rollback y estado de implementación está en [docs/DATABASE-MIGRATIONS.md](docs/DATABASE-MIGRATIONS.md).
 
-**Importante:** tener archivos SQL no significa que el esquema ya esté aplicado. La ejecución automatizada, el registro de versión y las pruebas contra PostgreSQL son puertas de calidad pendientes hasta que se implementen y se ejecuten en CI.
+El runner Go registra versiones y SHA-256 de cada migración en `schema_migrations`, ejecuta cada archivo dentro de una transacción y toma un advisory lock para serializar ejecuciones. Rechaza migraciones aplicadas cuyo checksum haya cambiado.
+
+Con PostgreSQL activo y `JARVIS_DATABASE_URL` configurada:
+```bash
+export JARVIS_DATABASE_URL='postgres://jarvis:TU_CLAVE@127.0.0.1:5432/jarvis?sslmode=disable'
+go run ./cmd/jarvis-migrate up
+# Revierte solo la última migración; la inicial elimina tablas y datos.
+go run ./cmd/jarvis-migrate down
+```
+
+No ejecutes `down` sobre datos que quieras conservar. El servidor no ejecuta migraciones automáticamente al arrancar.
 
 ## Componente Python (transitorio)
 
