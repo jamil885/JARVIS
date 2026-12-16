@@ -1,8 +1,15 @@
 # JARVIS — Especificaciones
 
-Esta carpeta contiene especificaciones de capacidades del sistema. Los documentos con estado **línea base propuesta** describen comportamiento objetivo y no certifican que la capacidad esté implementada.
+Esta carpeta contiene especificaciones de capacidades y documentos rectores. Los documentos con estado **propuesta de revisión** o **línea base propuesta** describen comportamiento objetivo; no certifican que una capacidad esté implementada.
 
-## Nuevas capacidades
+## Documentos rectores
+
+| Documento | Función |
+|---|---|
+| [JARVIS-SRS v1.1](JARVIS-SRS-v1.1.md) | Requisitos verificables, prioridades, aceptación y roadmap ampliado. |
+| [JARVIS-SAD v1.1](JARVIS-SAD-v1.1.md) | Arquitectura lógica ampliada, flujos, límites de confianza y dependencias. |
+
+## Especificaciones de capacidad
 
 | Documento | Capacidad | Relación principal |
 |---|---|---|
@@ -12,12 +19,10 @@ Esta carpeta contiene especificaciones de capacidades del sistema. Los documento
 
 ## Reglas de integración
 
-1. **SRS:** incorporar los requisitos DEV-*, PENT-* y LEARN-* en una revisión posterior, asignando prioridad y dependencias definitivas.
-2. **SAD:** actualizar arquitectura y diagramas solo después de aprobar interfaces, despliegue y límites de autonomía.
-3. **API:** definir contratos tipados para tareas, grants, ejecuciones, evidencias y competencias antes de implementar.
-4. **SEC:** mantener autorización fuera del LLM, deny-by-default, sandbox, auditoría, límites y aprobación humana.
+1. **SRS/SAD:** las revisiones v1.1 incorporan las tres capacidades como requisitos/arquitectura planificados, sin alterar el DoD P0 de v0.1.
+2. **API:** definir contratos tipados para workspace scope, evaluación/RoE, grants, aprobaciones, ejecuciones, evidencias y competencias antes de implementar.
+3. **DATA:** formalizar procedencia, competencias, ACL, versiones, retención y borrado en el modelo de datos.
+4. **SEC:** mantener autorización fuera del LLM, deny-by-default, sandbox, auditoría, scope, kill switch y aprobación humana.
 5. **Estado:** una especificación aprobada no significa que su implementación haya pasado pruebas.
 
-## Documentos rectores
-
-Los documentos SAD, SRS, API, DATA y SEC siguen siendo las referencias transversales. En caso de conflicto, registrar una decisión de arquitectura/cambio y actualizar los documentos afectados de forma coordinada.
+En caso de conflicto entre documentos, registrar una decisión de arquitectura/cambio y actualizar las referencias afectadas de forma coordinada.
