@@ -1,0 +1,167 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type apiError struct {
+	Code string `json:"code"`
+	Message string `json:"message"`
+	RequestID string `json:"request_id"`
+	Retryable bool `json:"retryable"`
+}
+
+type coreHandler struct {
+	pool *pgxpool.Pool
+	provider ModelProvider
+}
+
+func NewCoreHandler(pool *pgxpool.Pool, provider ModelProvider) http.Handler {
+	if provider == nil { provider = MockProvider{} }
+	h := &coreHandler{pool: pool, provider: provider}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/health/live", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status":"alive","service":"jarvis-core"})
+	})
+	mux.HandleFunc("GET /api/v1/health/ready", func(w http.ResponseWriter, r *http.Request) {
+		if pool == nil || pool.Ping(r.Context()) != nil {
+			writeAPIError(w,r,http.StatusServiceUnavailable,"DEPENDENCY_NOT_READY","Core dependencies are not ready",true); return
+		}
+		writeJSON(w,http.StatusOK,map[string]string{"status":"ready","service":"jarvis-core"})
+	})
+	mux.HandleFunc("POST /api/v1/auth/login", h.login)
+	protected := http.NewServeMux()
+	protected.HandleFunc("POST /api/v1/auth/logout", h.logout)
+	protected.HandleFunc("POST /api/v1/sessions", h.createSession)
+	protected.HandleFunc("GET /api/v1/sessions/{sessionID}", h.getSession)
+	protected.HandleFunc("GET /api/v1/sessions/{sessionID}/messages", h.listMessages)
+	protected.HandleFunc("POST /api/v1/sessions/{sessionID}/messages", h.createMessage)
+	mux.Handle("/", authMiddleware(pool, protected))
+	return requestIDMiddleware(mux)
+}
+
+func writeAPIError(w http.ResponseWriter, r *http.Request, status int, code, message string, retryable bool) {
+	id, _ := r.Context().Value(requestIDKey{}).(string)
+	writeJSON(w,status,map[string]apiError{"error":{Code:code,Message:message,RequestID:id,Retryable:retryable}})
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w,r.Body,64*1024)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err:=dec.Decode(dst); err!=nil { return err }
+	if err:=dec.Decode(&struct{}{}); err!=io.EOF { return errors.New("request must contain one JSON value") }
+	return nil
+}
+
+func currentPrincipal(r *http.Request) (string,bool) {
+	p,ok:=r.Context().Value(principalKey{}).(principal)
+	return p.UserID,ok && p.UserID!=""
+}
+
+func (h *coreHandler) login(w http.ResponseWriter,r *http.Request) {
+	var in struct { Username string `json:"username"`; Password string `json:"password"` }
+	if err:=decodeJSON(w,r,&in); err!=nil || strings.TrimSpace(in.Username)=="" || in.Password=="" {
+		writeAPIError(w,r,http.StatusBadRequest,"INVALID_REQUEST","Username and password are required",false); return
+	}
+	var userID, passwordHash string
+	err:=h.pool.QueryRow(r.Context(),`SELECT id::text,password_hash FROM users WHERE lower(username)=lower($1) AND status='active'`,strings.TrimSpace(in.Username)).Scan(&userID,&passwordHash)
+	if err!=nil || !verifyPassword(passwordHash,in.Password) {
+		h.pool.Exec(r.Context(),`INSERT INTO audit_events (id,event_type,outcome,request_id) VALUES ($1,'auth.login','denied',$2)`,mustID(),requestID(r))
+		writeAPIError(w,r,http.StatusUnauthorized,"INVALID_CREDENTIALS","Invalid username or password",false); return
+	}
+	raw,digest,err:=newOpaqueToken(); if err!=nil { writeAPIError(w,r,500,"INTERNAL_ERROR","Could not create session",false); return }
+	sessionID,err:=newID(); if err!=nil { writeAPIError(w,r,500,"INTERNAL_ERROR","Could not create session",false); return }
+	expires:=time.Now().UTC().Add(12*time.Hour)
+	_,err=h.pool.Exec(r.Context(),`INSERT INTO auth_sessions (id,user_id,token_hash,expires_at) VALUES ($1,$2,$3,$4)`,sessionID,userID,digest,expires)
+	if err!=nil { writeAPIError(w,r,500,"INTERNAL_ERROR","Could not create session",false); return }
+	h.pool.Exec(r.Context(),`INSERT INTO audit_events (id,actor_user_id,event_type,outcome,request_id) VALUES ($1,$2,'auth.login','success',$3)`,mustID(),userID,requestID(r))
+	writeJSON(w,http.StatusOK,map[string]any{"access_token":raw,"token_type":"Bearer","expires_at":expires})
+}
+
+func (h *coreHandler) logout(w http.ResponseWriter,r *http.Request) {
+	userID,_:=currentPrincipal(r)
+	raw:=strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"),"Bearer "))
+	_,err:=h.pool.Exec(r.Context(),`UPDATE auth_sessions SET revoked_at=now() WHERE token_hash=$1 AND user_id=$2 AND revoked_at IS NULL`,tokenDigest(raw),userID)
+	if err!=nil { writeAPIError(w,r,500,"INTERNAL_ERROR","Could not revoke session",true); return }
+	h.pool.Exec(r.Context(),`INSERT INTO audit_events (id,actor_user_id,event_type,outcome,request_id) VALUES ($1,$2,'auth.logout','success',$3)`,mustID(),userID,requestID(r))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *coreHandler) createSession(w http.ResponseWriter,r *http.Request) {
+	userID,_:=currentPrincipal(r)
+	var in struct { Title string `json:"title"` }
+	if r.ContentLength>0 { if err:=decodeJSON(w,r,&in); err!=nil { writeAPIError(w,r,400,"INVALID_REQUEST","Invalid JSON body",false); return } }
+	if len(in.Title)>200 { writeAPIError(w,r,400,"INVALID_REQUEST","Title is too long",false); return }
+	id,err:=newID(); if err!=nil { writeAPIError(w,r,500,"INTERNAL_ERROR","Could not create session",false); return }
+	_,err=h.pool.Exec(r.Context(),`INSERT INTO sessions(id,user_id,title) VALUES($1,$2,$3)`,id,userID,in.Title)
+	if err!=nil { writeAPIError(w,r,500,"INTERNAL_ERROR","Could not create session",true); return }
+	h.pool.Exec(r.Context(),`INSERT INTO audit_events(id,actor_user_id,event_type,resource_type,resource_id,outcome,request_id) VALUES($1,$2,'session.create','session',$3,'success',$4)`,mustID(),userID,id,requestID(r))
+	writeJSON(w,http.StatusCreated,map[string]any{"id":id,"title":in.Title,"status":"active","created_at":time.Now().UTC()})
+}
+
+func (h *coreHandler) getSession(w http.ResponseWriter,r *http.Request) {
+	userID,_:=currentPrincipal(r); id:=r.PathValue("sessionID")
+	var title,status string; var created,updated time.Time
+	err:=h.pool.QueryRow(r.Context(),`SELECT title,status,created_at,updated_at FROM sessions WHERE id=$1 AND user_id=$2`,id,userID).Scan(&title,&status,&created,&updated)
+	if errors.Is(err,pgx.ErrNoRows) { writeAPIError(w,r,404,"NOT_FOUND","Session not found",false); return }
+	if err!=nil { writeAPIError(w,r,500,"INTERNAL_ERROR","Could not retrieve session",true); return }
+	writeJSON(w,200,map[string]any{"id":id,"title":title,"status":status,"created_at":created,"updated_at":updated})
+}
+
+func (h *coreHandler) listMessages(w http.ResponseWriter,r *http.Request) {
+	userID,_:=currentPrincipal(r); id:=r.PathValue("sessionID")
+	limit:=50
+	if raw:=r.URL.Query().Get("limit"); raw!="" { n,err:=strconv.Atoi(raw); if err!=nil || n<1 || n>100 { writeAPIError(w,r,400,"INVALID_LIMIT","limit must be between 1 and 100",false); return }; limit=n }
+	rows,err:=h.pool.Query(r.Context(),`SELECT id::text,sequence_no,role,content,status,created_at FROM messages WHERE session_id=$1 AND user_id=$2 ORDER BY sequence_no DESC LIMIT $3`,id,userID,limit)
+	if err!=nil { writeAPIError(w,r,500,"INTERNAL_ERROR","Could not retrieve messages",true); return }
+	defer rows.Close()
+	items:=make([]map[string]any,0)
+	for rows.Next() { var mid,role,content,status string; var seq int64; var created time.Time
+		if err:=rows.Scan(&mid,&seq,&role,&content,&status,&created); err!=nil { writeAPIError(w,r,500,"INTERNAL_ERROR","Could not read messages",true); return }
+		items=append(items,map[string]any{"id":mid,"sequence":seq,"role":role,"content":content,"status":status,"created_at":created})
+	}
+	if rows.Err()!=nil { writeAPIError(w,r,500,"INTERNAL_ERROR","Could not read messages",true); return }
+	// Query newest first for bounded reads, then return chronological order.
+	for i,j:=0,len(items)-1;i<j;i,j=i+1,j-1 { items[i],items[j]=items[j],items[i] }
+	writeJSON(w,200,map[string]any{"items":items,"next_cursor":nil})
+}
+
+func (h *coreHandler) createMessage(w http.ResponseWriter,r *http.Request) {
+	userID,_:=currentPrincipal(r); sessionID:=r.PathValue("sessionID")
+	var in struct { Content string `json:"content"` }
+	if err:=decodeJSON(w,r,&in); err!=nil || strings.TrimSpace(in.Content)=="" || len(in.Content)>32000 {
+		writeAPIError(w,r,400,"INVALID_MESSAGE","content must contain 1 to 32000 bytes",false); return
+	}
+	tx,err:=h.pool.Begin(r.Context()); if err!=nil { writeAPIError(w,r,503,"DATABASE_UNAVAILABLE","Could not begin transaction",true); return }
+	defer tx.Rollback(r.Context())
+	var owner string
+	err=tx.QueryRow(r.Context(),`SELECT user_id::text FROM sessions WHERE id=$1 FOR UPDATE`,sessionID).Scan(&owner)
+	if errors.Is(err,pgx.ErrNoRows) || (err==nil && owner!=userID) { writeAPIError(w,r,404,"NOT_FOUND","Session not found",false); return }
+	if err!=nil { writeAPIError(w,r,500,"INTERNAL_ERROR","Could not retrieve session",true); return }
+	var next int64
+	if err=tx.QueryRow(r.Context(),`SELECT COALESCE(MAX(sequence_no),0)+1 FROM messages WHERE session_id=$1`,sessionID).Scan(&next); err!=nil { writeAPIError(w,r,500,"INTERNAL_ERROR","Could not sequence message",true); return }
+	userMessageID,err:=newID(); if err!=nil { writeAPIError(w,r,500,"INTERNAL_ERROR","Could not create message",false); return }
+	assistantMessageID,err:=newID(); if err!=nil { writeAPIError(w,r,500,"INTERNAL_ERROR","Could not create response",false); return }
+	if _,err=tx.Exec(r.Context(),`INSERT INTO messages(id,session_id,user_id,sequence_no,role,content) VALUES($1,$2,$3,$4,'user',$5)`,userMessageID,sessionID,userID,next,in.Content); err!=nil { writeAPIError(w,r,500,"INTERNAL_ERROR","Could not persist message",true); return }
+	// The provider is mock-only in this milestone; no external model calls are made.
+	answer,err:=h.provider.Complete(r.Context(),in.Content)
+	if err!=nil { writeAPIError(w,r,503,"MODEL_UNAVAILABLE","Model provider unavailable",true); return }
+	if _,err=tx.Exec(r.Context(),`INSERT INTO messages(id,session_id,user_id,sequence_no,role,content) VALUES($1,$2,$3,$4,'assistant',$5)`,assistantMessageID,sessionID,userID,next+1,answer); err!=nil { writeAPIError(w,r,500,"INTERNAL_ERROR","Could not persist response",true); return }
+	if _,err=tx.Exec(r.Context(),`UPDATE sessions SET updated_at=now() WHERE id=$1 AND user_id=$2`,sessionID,userID); err!=nil { writeAPIError(w,r,500,"INTERNAL_ERROR","Could not update session",true); return }
+	if err=tx.Commit(r.Context()); err!=nil { writeAPIError(w,r,500,"INTERNAL_ERROR","Could not commit conversation",true); return }
+	h.pool.Exec(r.Context(),`INSERT INTO audit_events(id,actor_user_id,event_type,resource_type,resource_id,outcome,request_id) VALUES($1,$2,'message.exchange','session',$3,'success',$4)`,mustID(),userID,sessionID,requestID(r))
+	writeJSON(w,http.StatusCreated,map[string]any{"user_message_id":userMessageID,"assistant_message_id":assistantMessageID,"status":"complete","provider":"mock","response":answer})
+}
+
+func requestID(r *http.Request) string { id,_:=r.Context().Value(requestIDKey{}).(string); return id }
+func mustID() string { id,err:=newID(); if err!=nil { return "00000000-0000-4000-8000-000000000000" }; return id }
