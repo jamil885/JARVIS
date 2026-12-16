@@ -20,12 +20,12 @@ const advisoryLockID int64 = 0x4a41525649534d47
 var migrationName = regexp.MustCompile(`^([0-9]{6})_([a-z0-9_]+)\.(up|down)\.sql$`)
 
 type Migration struct {
-	Version int64
+	Version  int64
 	Name     string
 	UpPath   string
 	DownPath string
-	UpSQL []byte
-	DownSQL []byte
+	UpSQL    []byte
+	DownSQL  []byte
 	Checksum string
 }
 
