@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -34,6 +35,8 @@ func hashPassword(password string) (string, error) {
 		base64.RawStdEncoding.EncodeToString(salt[:]) + "$" +
 		base64.RawStdEncoding.EncodeToString(key), nil
 }
+
+func HashPasswordForBootstrap(password string) (string, error) { return hashPassword(password) }
 
 func verifyPassword(encoded, password string) bool {
 	parts := strings.Split(encoded, "$")
@@ -104,8 +107,8 @@ func authMiddleware(pool *pgxpool.Pool, next http.Handler) http.Handler {
 	})
 }
 
-func contextWithPrincipal(r *http.Request, userID string) interface{ Done() <-chan struct{} } {
-	return r.Context()
+func contextWithPrincipal(r *http.Request, userID string) context.Context {
+	return context.WithValue(r.Context(), principalKey{}, principal{UserID: userID})
 }
 
 func bearerExpiry() time.Time { return time.Now().UTC().Add(12 * time.Hour) }
