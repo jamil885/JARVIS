@@ -10,6 +10,16 @@ Basado en JARVIS-SRS v1.0, SAD, SEC, DATA y API v1.0. Cumple parcialmente la pre
 - PostgreSQL + pgvector mediante Docker Compose, accesible solo en localhost.
 - Pruebas automatizadas y flujo CI de ejemplo.
 
+## Documentación de capacidades
+
+Se añadieron especificaciones propuestas para las capacidades de ingeniería de software, ciberseguridad y aprendizaje:
+- [Índice de especificaciones](docs/specifications/README.md)
+- [JARVIS-DEV v1.0 — Ingeniería de software](docs/specifications/JARVIS-DEV-v1.0.md)
+- [JARVIS-PENTEST v1.0 — Ciberseguridad y pentesting autorizado](docs/specifications/JARVIS-PENTEST-v1.0.md)
+- [JARVIS-LEARN v1.0 — Motor de aprendizaje](docs/specifications/JARVIS-LEARN-v1.0.md)
+
+**Nota:** estos documentos definen capacidades objetivo y requisitos propuestos. No significan que las funciones estén implementadas. Deben integrarse formalmente en una revisión posterior de JARVIS-SRS/SAD/API/SEC.
+
 ## Requisitos
 Windows 11 + WSL2 Ubuntu (recomendado), Python 3.11+ y Docker compatible con WSL2.
 
