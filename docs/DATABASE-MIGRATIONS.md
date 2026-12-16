@@ -9,20 +9,21 @@
 - Toda consulta de sesión/mensaje debe estar acotada por el propietario autenticado. pgvector nunca sustituye ACL.
 - IDs UUID son generados por la aplicación; los timestamps se guardan como `timestamptz` UTC.
 - Antes de una migración destructiva: backup verificado y plan de rollback. No asumir que `down` recupera datos eliminados.
-- No guardar contraseñas ni tokens de sesión en claro.
+- No guardar contraseñas ni tokens de autenticación en claro.
 
 ## Migración inicial
 
 `000001_initial_core_schema.up.sql` crea:
 
 - `users`: identidad local y hash de contraseña.
-- `sessions`: sesiones propiedad de un usuario y digest del token de sesión.
-- `messages`: mensajes ordenados por sesión y ligados al mismo propietario.
-- `audit_events`: registro correlacionable de eventos.
+- `auth_sessions`: credenciales de autenticación, con digest SHA-256 de token opaco de alta entropía, expiración y revocación.
+- `sessions`: conversaciones propiedad de un usuario; no se mezclan con credenciales de login.
+- `messages`: mensajes ordenados por conversación y ligados al mismo propietario mediante FK compuesta.
+- `audit_events`: registro correlacionable por request_id/trace_id.
 
-El esquema no implementa por sí solo el flujo de login, la derivación/verificación de contraseñas, middleware, autorización HTTP ni inmutabilidad de auditoría. Esas garantías deben implementarse en Go y en los permisos de DB.
+El esquema no implementa por sí solo el bootstrap/login, la derivación/verificación de contraseñas, middleware, autorización HTTP ni inmutabilidad de auditoría. Esas garantías deben implementarse en Go y en los permisos de DB.
 
-## Aplicación manual inicial (desarrollo)
+## Aplicación inicial
 
 Con PostgreSQL levantado mediante `infrastructure/compose.yaml`, ejecutar el SQL `up` con un cliente PostgreSQL conectado a la base `jarvis`. La ejecución debe detenerse ante cualquier error. Registrar el identificador aplicado en la tabla de control del runner elegido antes de automatizar despliegues.
 
