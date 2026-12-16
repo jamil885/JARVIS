@@ -12,29 +12,36 @@ CREATE TABLE users (
     CONSTRAINT users_password_hash_nonempty CHECK (length(trim(password_hash)) > 0),
     CONSTRAINT users_status_valid CHECK (status IN ('active', 'disabled'))
 );
-
 CREATE UNIQUE INDEX users_username_lower_uq ON users (lower(username));
+
+-- Authentication credentials are deliberately separate from chat conversations.
+CREATE TABLE auth_sessions (
+    id              uuid PRIMARY KEY,
+    user_id         uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash      bytea NOT NULL,
+    expires_at      timestamptz NOT NULL,
+    revoked_at      timestamptz,
+    last_seen_at    timestamptz,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT auth_sessions_token_hash_length CHECK (octet_length(token_hash) = 32),
+    CONSTRAINT auth_sessions_expiry_after_creation CHECK (expires_at > created_at)
+);
+CREATE UNIQUE INDEX auth_sessions_token_hash_uq ON auth_sessions (token_hash);
+CREATE INDEX auth_sessions_user_idx ON auth_sessions (user_id, created_at DESC);
+CREATE INDEX auth_sessions_expiry_idx ON auth_sessions (expires_at)
+    WHERE revoked_at IS NULL;
 
 CREATE TABLE sessions (
     id              uuid PRIMARY KEY,
     user_id         uuid NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     title           text NOT NULL DEFAULT '',
     status          text NOT NULL DEFAULT 'active',
-    token_hash      bytea,
-    expires_at      timestamptz,
-    revoked_at      timestamptz,
-    last_seen_at    timestamptz,
     created_at      timestamptz NOT NULL DEFAULT now(),
     updated_at      timestamptz NOT NULL DEFAULT now(),
-    CONSTRAINT sessions_status_valid CHECK (status IN ('active', 'archived', 'revoked')),
-    CONSTRAINT sessions_token_hash_length CHECK (token_hash IS NULL OR octet_length(token_hash) = 32),
-    CONSTRAINT sessions_expiry_after_creation CHECK (expires_at IS NULL OR expires_at > created_at),
+    CONSTRAINT sessions_status_valid CHECK (status IN ('active', 'archived')),
     CONSTRAINT sessions_id_user_uq UNIQUE (id, user_id)
 );
-
 CREATE INDEX sessions_user_recent_idx ON sessions (user_id, updated_at DESC);
-CREATE INDEX sessions_active_expiry_idx ON sessions (expires_at)
-    WHERE status = 'active' AND revoked_at IS NULL;
 
 CREATE TABLE messages (
     id              uuid PRIMARY KEY,
@@ -53,7 +60,6 @@ CREATE TABLE messages (
     CONSTRAINT messages_status_valid CHECK (status IN ('pending', 'complete', 'failed')),
     CONSTRAINT messages_session_sequence_uq UNIQUE (session_id, sequence_no)
 );
-
 CREATE INDEX messages_session_order_idx ON messages (session_id, sequence_no);
 CREATE INDEX messages_user_recent_idx ON messages (user_id, created_at DESC);
 
@@ -71,7 +77,6 @@ CREATE TABLE audit_events (
     CONSTRAINT audit_event_type_nonempty CHECK (length(trim(event_type)) > 0),
     CONSTRAINT audit_outcome_valid CHECK (outcome IN ('success', 'denied', 'failure'))
 );
-
 CREATE INDEX audit_events_actor_recent_idx ON audit_events (actor_user_id, created_at DESC);
 CREATE INDEX audit_events_resource_idx ON audit_events (resource_type, resource_id, created_at DESC);
 CREATE INDEX audit_events_request_id_idx ON audit_events (request_id)
@@ -79,7 +84,7 @@ CREATE INDEX audit_events_request_id_idx ON audit_events (request_id)
 
 COMMENT ON TABLE audit_events IS
     'Append-oriented audit trail. Application roles should not be granted UPDATE or DELETE.';
-COMMENT ON COLUMN sessions.token_hash IS
-    'SHA-256 digest of a high-entropy opaque session token; never store the raw token.';
+COMMENT ON COLUMN auth_sessions.token_hash IS
+    'SHA-256 digest of a high-entropy opaque auth token; never store the raw token.';
 COMMENT ON COLUMN users.password_hash IS
     'Password KDF encoded string (algorithm and parameters included); never store plaintext.';
