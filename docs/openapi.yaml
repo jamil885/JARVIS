@@ -2,14 +2,13 @@ openapi: 3.1.0
 info:
   title: JARVIS Core API
   version: 0.1.0
-  description: Contrato inicial del core Go. Sprint 0 expone salud; las rutas de producto se incorporan en Sprint 1.
+  description: API del core Go. El proveedor de modelo actual es mock y no realiza llamadas externas.
 servers:
   - url: http://127.0.0.1:8080
 paths:
   /api/v1/health/live:
     get:
       operationId: getLiveness
-      summary: Comprueba que el proceso HTTP está vivo
       responses:
         '200':
           description: Proceso activo
@@ -24,25 +23,130 @@ paths:
   /api/v1/health/ready:
     get:
       operationId: getReadiness
-      summary: Comprueba que PostgreSQL está disponible
       responses:
         '200':
-          description: Dependencias disponibles
+          description: PostgreSQL disponible
+        '503':
+          description: Dependencia no disponible
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, minLength: 1, maxLength: 80 }
+                password: { type: string, minLength: 1, maxLength: 1024 }
+      responses:
+        '200':
+          description: Token opaco; se muestra una sola vez
           content:
             application/json:
               schema:
                 type: object
-                required: [status, service]
+                required: [access_token, token_type, expires_at]
                 properties:
-                  status: { type: string, const: ready }
-                  service: { type: string, const: jarvis-core }
-        '503':
-          description: Dependencia no disponible; el servicio no está listo
+                  access_token: { type: string }
+                  token_type: { type: string, const: Bearer }
+                  expires_at: { type: string, format: date-time }
+        '401':
+          description: Credenciales inválidas
+  /api/v1/auth/logout:
+    post:
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Token revocado }
+        '401': { description: No autenticado }
+  /api/v1/sessions:
+    post:
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, maxLength: 200 }
+      responses:
+        '201':
+          description: Sesión creada
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ErrorEnvelope'
+                type: object
+                required: [id, title, status, created_at]
+                properties:
+                  id: { type: string, format: uuid }
+                  title: { type: string }
+                  status: { type: string }
+                  created_at: { type: string, format: date-time }
+        '401': { description: No autenticado }
+  /api/v1/sessions/{sessionID}:
+    get:
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: sessionID
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Sesión propia }
+        '404': { description: No existe o no pertenece al usuario }
+  /api/v1/sessions/{sessionID}/messages:
+    parameters:
+      - in: path
+        name: sessionID
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200': { description: Historial cronológico paginado por límite (cursor pendiente) }
+        '404': { description: Sesión no visible }
+    post:
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content: { type: string, minLength: 1, maxLength: 32000 }
+      responses:
+        '201':
+          description: Mensaje de usuario y respuesta mock persistidos atómicamente
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user_message_id, assistant_message_id, status, provider, response]
+                properties:
+                  user_message_id: { type: string, format: uuid }
+                  assistant_message_id: { type: string, format: uuid }
+                  status: { type: string, const: complete }
+                  provider: { type: string, const: mock }
+                  response: { type: string }
+        '404': { description: Sesión no visible }
+        '400': { description: Payload inválido }
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
   schemas:
     ErrorEnvelope:
       type: object
