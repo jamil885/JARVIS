@@ -36,6 +36,9 @@ func TestLoadOrdersAndChecksumsMigrations(t *testing.T) {
 	if len(items) != 2 || items[0].Version != 1 || items[1].Version != 2 {
 		t.Fatalf("unexpected migration order: %#v", items)
 	}
+	if items[0].Name != "first" || items[1].Name != "second" {
+		t.Fatalf("unexpected migration names: %#v", items)
+	}
 	if items[0].Checksum == "" || items[0].Checksum == items[1].Checksum {
 		t.Fatalf("expected distinct non-empty checksums: %#v", items)
 	}
