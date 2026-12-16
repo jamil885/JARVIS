@@ -33,8 +33,8 @@
 | ADR Go core | Decisión registrada y reflejada en README | Hecho |
 | Servidor Go mínimo | `go test ./...`, health y CI | Implementado en PR #3; CI Go observado verde |
 | Configuración local PostgreSQL | Compose local, secretos fuera de Git | Infraestructura Compose existente; no revalidada aquí |
-| Esquema versionado | Migraciones up/down y orden determinista | Primera migración añadida; runner/pruebas pendientes |
-| CI de esquema | Aplicar desde DB vacía, validar versión y rollback | Pendiente |
+| Esquema versionado | Migraciones up/down, runner Go, tracking/checksum y ciclo up/down probado contra PostgreSQL | SQL y runner implementados en PR #5/#6; CI de integración pendiente de resultado |
+| CI de esquema | Aplicar desde DB vacía, validar idempotencia, versión, rollback y reaplicación | Workflow PostgreSQL 17 añadido en PR #6; ejecución pendiente de resultado |
 | Contratos API | OpenAPI versionado y pruebas de contrato | Pendiente |
 | Lint/tests del componente Python heredado | Ruff y pytest pasan | Pendiente; PR #3 reportó fallos Ruff SIM117 e I001 |
 | Configuración reproducible | Instrucciones probadas desde entorno limpio | Pendiente de ejecución E2E |
