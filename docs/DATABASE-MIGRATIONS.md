@@ -3,13 +3,39 @@
 ## Principios
 
 - PostgreSQL es la fuente de verdad transaccional.
-- Los cambios de esquema se versionan en `migrations/`; no modificar migraciones ya aplicadas, crear una nueva.
-- Cada cambio debe tener `*.up.sql` y `*.down.sql` cuando la reversión sea segura.
-- Las escrituras de conversación deben ser transaccionales.
-- Toda consulta de sesión/mensaje debe estar acotada por el propietario autenticado. pgvector nunca sustituye ACL.
-- IDs UUID son generados por la aplicación; los timestamps se guardan como `timestamptz` UTC.
-- Antes de una migración destructiva: backup verificado y plan de rollback. No asumir que `down` recupera datos eliminados.
+- Los cambios de esquema se versionan en `migrations/`; nunca editar una migración ya aplicada.
+- Cada migración debe incluir `*.up.sql` y `*.down.sql` cuando la reversión sea segura.
+- Las migraciones se ejecutan en transacciones PostgreSQL y se serializan mediante advisory lock.
+- `schema_migrations` registra versión, nombre, checksum SHA-256 y fecha de aplicación.
+- Si el checksum de una migración aplicada cambia, el runner se detiene. La corrección es una nueva migración, no editar el historial.
+- IDs UUID son generados por la aplicación; los timestamps se guardan como `timestamptz`.
+- Antes de una migración destructiva: backup verificado y plan de recuperación.
 - No guardar contraseñas ni tokens de autenticación en claro.
+
+## Runner Go
+
+El comando `cmd/jarvis-migrate` usa el driver PostgreSQL pgx y la librería estándar `database/sql`.
+
+Requisitos:
+- Go según `go.mod`.
+- PostgreSQL accesible.
+- Variable `JARVIS_DATABASE_URL`.
+- Directorio `migrations/` en la raíz o `JARVIS_MIGRATIONS_DIR` configurada.
+
+Aplicar todas las migraciones pendientes:
+
+```bash
+export JARVIS_DATABASE_URL='postgres://jarvis:TU_CLAVE@127.0.0.1:5432/jarvis?sslmode=disable'
+go run ./cmd/jarvis-migrate up
+```
+
+Revertir solo la última migración:
+
+```bash
+go run ./cmd/jarvis-migrate down
+```
+
+El comando `up` es idempotente: omite versiones aplicadas si el checksum coincide. `down` revierte únicamente la versión aplicada más reciente. Ambos comandos usan transacciones; los errores provocan rollback de la transacción actual. El servidor HTTP no aplica migraciones al iniciar.
 
 ## Migración inicial
 
@@ -17,20 +43,25 @@
 
 - `users`: identidad local y hash de contraseña.
 - `auth_sessions`: credenciales de autenticación, con digest SHA-256 de token opaco de alta entropía, expiración y revocación.
-- `sessions`: conversaciones propiedad de un usuario; no se mezclan con credenciales de login.
+- `sessions`: conversaciones propiedad de un usuario.
 - `messages`: mensajes ordenados por conversación y ligados al mismo propietario mediante FK compuesta.
 - `audit_events`: registro correlacionable por request_id/trace_id.
 
-El esquema no implementa por sí solo el bootstrap/login, la derivación/verificación de contraseñas, middleware, autorización HTTP ni inmutabilidad de auditoría. Esas garantías deben implementarse en Go y en los permisos de DB.
+El esquema no implementa por sí solo bootstrap/login, derivación/verificación de contraseñas, middleware, autorización HTTP ni inmutabilidad de auditoría. Esas garantías deben implementarse en Go y en permisos de DB.
 
-## Aplicación inicial
+## Pruebas
 
-Con PostgreSQL levantado mediante `infrastructure/compose.yaml`, ejecutar el SQL `up` con un cliente PostgreSQL conectado a la base `jarvis`. La ejecución debe detenerse ante cualquier error. Registrar el identificador aplicado en la tabla de control del runner elegido antes de automatizar despliegues.
+`internal/migrations/postgres_integration_test.go` verifica contra PostgreSQL dedicado:
+- aplicación inicial;
+- segunda aplicación idempotente;
+- existencia de tablas;
+- rollback;
+- reaplicación.
 
-**Estado:** esta rama añade los archivos SQL; no afirma que hayan sido aplicados a una instancia real. El runner de migraciones, tabla de versiones, comprobación de checksum, integración con CI y pruebas up/down quedan como trabajo inmediato de Sprint 0.
+El test se activa solo cuando existe `JARVIS_TEST_DATABASE_URL`. CI usa una instancia PostgreSQL efímera. Nunca apuntes esta variable a una base con datos reales: el test es destructivo.
 
 ## Política de rollback
 
-- `down` de la migración inicial elimina las tablas y por tanto los datos: solo usar en una base local descartable.
+- `down` de la migración inicial elimina las tablas y por tanto los datos: solo usar en una base local descartable o DB efímera de pruebas.
 - En producción futura, preferir migraciones expand/contract y correcciones hacia delante.
 - No ejecutar rollback automático de migraciones destructivas tras un despliegue.
