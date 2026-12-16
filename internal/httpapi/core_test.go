@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"context"
 	"net/http/httptest"
 	"testing"
 )
@@ -22,7 +23,7 @@ func TestProtectedRoutesRequireBearerToken(t *testing.T) {
 }
 
 func TestMockProviderIsDeterministic(t *testing.T) {
-	got, err := (MockProvider{}).Complete(t.Context(), "hello")
+	got, err := (MockProvider{}).Complete(context.Background(), "hello")
 	if err != nil { t.Fatal(err) }
 	if got != "JARVIS (mock): recibí tu mensaje: hello" { t.Fatalf("unexpected response: %q", got) }
 }
