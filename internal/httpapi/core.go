@@ -268,11 +268,19 @@ func (h *coreHandler) createMessage(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not update session", true)
 		return
 	}
+	auditID, err := newID()
+	if err != nil {
+		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not prepare audit event", true)
+		return
+	}
+	if _, err = tx.Exec(r.Context(), `INSERT INTO audit_events(id,actor_user_id,event_type,resource_type,resource_id,outcome,request_id) VALUES($1,$2,'message.exchange','session',$3,'success',$4)`, auditID, userID, sessionID, requestID(r)); err != nil {
+		writeAPIError(w, r, 503, "AUDIT_UNAVAILABLE", "Could not record conversation audit event", true)
+		return
+	}
 	if err = tx.Commit(r.Context()); err != nil {
 		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not commit conversation", true)
 		return
 	}
-	h.pool.Exec(r.Context(), `INSERT INTO audit_events(id,actor_user_id,event_type,resource_type,resource_id,outcome,request_id) VALUES($1,$2,'message.exchange','session',$3,'success',$4)`, mustID(), userID, sessionID, requestID(r))
 	writeJSON(w, http.StatusCreated, map[string]any{"user_message_id": userMessageID, "assistant_message_id": assistantMessageID, "status": "complete", "provider": "mock", "response": answer})
 }
 
