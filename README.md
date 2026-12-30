@@ -71,7 +71,7 @@ python -m pytest -q
 
 No se deben añadir nuevas capacidades de producto a FastAPI salvo componentes especializados detrás de una interfaz explícita.
 
-## Identidad y chat local (Sprint 1 en desarrollo)
+## Identidad y chat local (Sprint 1 fusionado; aceptación pendiente)
 
 Aplica migraciones y crea el primer propietario de forma local y explícita. No existe registro público:
 
@@ -101,7 +101,7 @@ El login devuelve un token opaco Bearer con 12 horas de vigencia; el servidor al
 - Contraseñas con Argon2id (64 MiB, 3 iteraciones); tokens opacos aleatorios, digest persistido, expiración y revocación.
 - Las rutas de sesiones requieren autenticación; ownership se verifica en SQL y la sesión ajena se presenta como 404.
 - Bootstrap bloqueado después de crear el primer usuario; no hay registro abierto.
-- Todavía faltan rate limiting persistente para login, recuperación/rotación de credenciales, paginación por cursor, streaming, E2E de reinicio y pruebas de concurrencia.
+- Sprint 1 está fusionado y su CI pasó, pero su aceptación funcional sigue pendiente: faltan rate limiting persistente para login, recuperación/rotación de credenciales, paginación por cursor, streaming, E2E de reinicio y pruebas de concurrencia.
 - No hay Tool Gateway ni ejecución de herramientas; no exponer endpoints sensibles a Internet.
 - Nunca almacenar tokens en claro ni registrar credenciales, secretos o prompts sensibles.
 - Las salidas del modelo no autorizan acciones; las políticas deterministas son independientes del LLM.
@@ -109,8 +109,9 @@ El login devuelve un token opaco Bearer con 12 horas de vigencia; el servidor al
 
 ## Hoja de ruta
 
-1. **Sprint 0 — Fundaciones:** servidor Go, PostgreSQL, migraciones versionadas, CI, higiene del repositorio, configuración y contrato OpenAPI de salud.
-2. **Sprint 1 — Core v0.1:** identidad local, sesiones/mensajes persistentes en Go, proveedor de modelo intercambiable (mock primero), auditoría correlacionada, autorización y pruebas de recuperación.
-3. **Siguientes hitos:** memoria con procedencia y borrado verificable; herramientas seguras; nodos; clientes y JUDF según SRS.
+1. **Sprint 0 — Fundaciones:** cerrado en repositorio/CI; validación limpia en Windows 11/WSL2 pendiente en el equipo destino.
+2. **Sprint 1 — Core v0.1:** fusionado; aceptación pendiente de integración PostgreSQL, aislamiento multiusuario, recuperación tras reinicio, auditoría fail-closed, rate limiting, cursor y contrato automatizado.
+3. **Sprint 1.1 — Hardening:** cerrar las brechas verificables de Sprint 1 antes de ampliar capacidades.
+4. **Siguientes hitos:** memoria con procedencia y borrado verificable; Tool Safety; workflows; nodos; clientes y JUDF según SRS/SAD.
 
 Consulta [la hoja de implementación](docs/IMPLEMENTATION-ROADMAP.md) para criterios verificables y estado real. Un requisito solo se marca completado con evidencia reproducible.
