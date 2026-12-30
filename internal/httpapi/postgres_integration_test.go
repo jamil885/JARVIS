@@ -55,17 +55,17 @@ func createIntegrationIdentity(t *testing.T, pool *pgxpool.Pool) integrationIden
 		t.Fatal(err)
 	}
 	username := "integration-" + userID
-	if _, err := pool.Exec(ctx, \`INSERT INTO users(id, username, password_hash) VALUES($1,$2,'integration-test-hash')\`, userID, username); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO users(id, username, password_hash) VALUES($1,$2,'integration-test-hash')`, userID, username); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
-	if _, err := pool.Exec(ctx, \`INSERT INTO auth_sessions(id,user_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '1 hour')\`, mustID(), userID, digest); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO auth_sessions(id,user_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '1 hour')`, mustID(), userID, digest); err != nil {
 		t.Fatalf("insert auth session: %v", err)
 	}
-	if _, err := pool.Exec(ctx, \`INSERT INTO sessions(id,user_id,title) VALUES($1,$2,'integration')\`, sessionID, userID); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO sessions(id,user_id,title) VALUES($1,$2,'integration')`, sessionID, userID); err != nil {
 		t.Fatalf("insert chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), \`DELETE FROM users WHERE id=$1\`, userID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, userID)
 	})
 	return integrationIdentity{userID: userID, sessionID: sessionID, token: raw}
 }
@@ -95,7 +95,7 @@ func TestPostgresSessionOwnershipAndMessageCursor(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = pool.Exec(context.Background(), \`INSERT INTO messages(id,session_id,user_id,sequence_no,role,content) VALUES($1,$2,$3,$4,'user',$5)\`, id, owner.sessionID, owner.userID, i, string(rune('a'+i-1)))
+		_, err = pool.Exec(context.Background(), `INSERT INTO messages(id,session_id,user_id,sequence_no,role,content) VALUES($1,$2,$3,$4,'user',$5)`, id, owner.sessionID, owner.userID, i, string(rune('a'+i-1)))
 		if err != nil {
 			t.Fatalf("insert message %d: %v", i, err)
 		}
@@ -106,9 +106,9 @@ func TestPostgresSessionOwnershipAndMessageCursor(t *testing.T) {
 	}
 	var page struct {
 		Items []struct {
-			Sequence int64 \`json:"sequence"\`
-		} \`json:"items"\`
-		NextCursor *string \`json:"next_cursor"\`
+			Sequence int64 `json:"sequence"`
+		} `json:"items"`
+		NextCursor *string `json:"next_cursor"`
 	}
 	if err := json.Unmarshal(first.Body.Bytes(), &page); err != nil {
 		t.Fatal(err)
@@ -122,9 +122,9 @@ func TestPostgresSessionOwnershipAndMessageCursor(t *testing.T) {
 	}
 	var next struct {
 		Items []struct {
-			Sequence int64 \`json:"sequence"\`
-		} \`json:"items"\`
-		NextCursor *string \`json:"next_cursor"\`
+			Sequence int64 `json:"sequence"`
+		} `json:"items"`
+		NextCursor *string `json:"next_cursor"`
 	}
 	if err := json.Unmarshal(second.Body.Bytes(), &next); err != nil {
 		t.Fatal(err)
@@ -138,7 +138,7 @@ func TestPostgresMessageAuditFailureRollsBackExchange(t *testing.T) {
 	pool := integrationPool(t)
 	identity := createIntegrationIdentity(t, pool)
 	ctx := context.Background()
-	_, err := pool.Exec(ctx, \`
+	_, err := pool.Exec(ctx, `
 		CREATE OR REPLACE FUNCTION jarvis_test_reject_message_audit() RETURNS trigger AS $$
 		BEGIN
 			IF NEW.event_type = 'message.exchange' THEN
@@ -147,31 +147,31 @@ func TestPostgresMessageAuditFailureRollsBackExchange(t *testing.T) {
 			RETURN NEW;
 		END;
 		$$ LANGUAGE plpgsql
-	\`)
+	`)
 	if err != nil {
 		t.Fatalf("create audit failure function: %v", err)
 	}
-	_, err = pool.Exec(ctx, \`
+	_, err = pool.Exec(ctx, `
 		CREATE TRIGGER jarvis_test_reject_message_audit
 		BEFORE INSERT ON audit_events FOR EACH ROW
 		EXECUTE FUNCTION jarvis_test_reject_message_audit()
-	\`)
+	`)
 	if err != nil {
 		t.Fatalf("install audit failure trigger: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), \`DROP TRIGGER IF EXISTS jarvis_test_reject_message_audit ON audit_events\`)
-		_, _ = pool.Exec(context.Background(), \`DROP FUNCTION IF EXISTS jarvis_test_reject_message_audit()\`)
+		_, _ = pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS jarvis_test_reject_message_audit ON audit_events`)
+		_, _ = pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS jarvis_test_reject_message_audit()`)
 	})
 
 	handler := NewCoreHandler(pool, MockProvider{})
-	body := []byte(\`{"content":"transaction rollback check"}\`)
+	body := []byte(`{"content":"transaction rollback check"}`)
 	response := integrationRequest(handler, http.MethodPost, "/api/v1/sessions/"+identity.sessionID+"/messages", identity.token, body)
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("message exchange status = %d, want 503: %s", response.Code, response.Body.String())
 	}
 	var count int
-	if err := pool.QueryRow(ctx, \`SELECT count(*) FROM messages WHERE session_id=$1\`, identity.sessionID).Scan(&count); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM messages WHERE session_id=$1`, identity.sessionID).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	if count != 0 {
