@@ -65,20 +65,23 @@ func (h *coreHandler) loginRateLimit(next http.Handler) http.Handler {
 		}
 		key := "login:" + ip
 		var allowed bool
+		var retryAfter int
 		err = h.pool.QueryRow(r.Context(), `
 			INSERT INTO api_rate_limits(bucket_key, window_started_at, request_count)
 			VALUES ($1, now(), 1)
 			ON CONFLICT (bucket_key) DO UPDATE SET
 				window_started_at = CASE WHEN api_rate_limits.window_started_at <= now() - interval '1 minute' THEN now() ELSE api_rate_limits.window_started_at END,
-				request_count = CASE WHEN api_rate_limits.window_started_at <= now() - interval '1 minute' THEN 1 ELSE api_rate_limits.request_count + 1 END
-			RETURNING request_count <= 5
-		`, key).Scan(&allowed)
+				request_count = CASE WHEN api_rate_limits.window_started_at <= now() - interval '1 minute' THEN 1 ELSE api_rate_limits.request_count + 1 END,
+				updated_at = now()
+			RETURNING request_count <= 5,
+				GREATEST(1, CEIL(EXTRACT(EPOCH FROM (window_started_at + interval '1 minute' - now()))))::int
+		`, key).Scan(&allowed, &retryAfter)
 		if err != nil {
 			writeAPIError(w, r, http.StatusServiceUnavailable, "RATE_LIMIT_UNAVAILABLE", "Could not verify request limit", true)
 			return
 		}
 		if !allowed {
-			w.Header().Set("Retry-After", "60")
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 			writeAPIError(w, r, http.StatusTooManyRequests, "RATE_LIMITED", "Too many login attempts", true)
 			return
 		}
