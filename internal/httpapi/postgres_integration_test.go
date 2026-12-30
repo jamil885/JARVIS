@@ -196,7 +196,7 @@ func TestPostgresLoginRateLimitIsAtomicUnderConcurrency(t *testing.T) {
 	handler := NewCoreHandler(pool, MockProvider{})
 	const attempts = 20
 	type loginResult struct {
-		status int
+		status     int
 		retryAfter string
 	}
 	results := make(chan loginResult, attempts)
