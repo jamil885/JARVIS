@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -176,5 +178,69 @@ func TestPostgresMessageAuditFailureRollsBackExchange(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("message rows after failed audit = %d, want 0", count)
+	}
+}
+
+func TestPostgresLoginRateLimitIsAtomicUnderConcurrency(t *testing.T) {
+	pool := integrationPool(t)
+	const testIP = "198.51.100.44"
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `DELETE FROM api_rate_limits WHERE bucket_key=$1`, "login:"+testIP); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM api_rate_limits WHERE bucket_key=$1`, "login:"+testIP)
+	})
+
+	handler := NewCoreHandler(pool, MockProvider{})
+	const attempts = 20
+	statuses := make(chan int, attempts)
+	retryAfter := make(chan string, attempts)
+	var wg sync.WaitGroup
+	for i := 0; i < attempts; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString(`{"username":"missing-user","password":"incorrect-password"}`))
+			req.RemoteAddr = testIP + ":4567"
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			statuses <- rec.Code
+			retryAfter <- rec.Header().Get("Retry-After")
+		}()
+	}
+	wg.Wait()
+	close(statuses)
+	close(retryAfter)
+
+	var unauthorized, limited int
+	for status := range statuses {
+		switch status {
+		case http.StatusUnauthorized:
+			unauthorized++
+		case http.StatusTooManyRequests:
+			limited++
+		default:
+			t.Fatalf("unexpected login status: %d", status)
+		}
+	}
+	if unauthorized != 5 || limited != attempts-5 {
+		t.Fatalf("statuses: got %d unauthorized and %d limited; want 5 and %d", unauthorized, limited, attempts-5)
+	}
+	for value := range retryAfter {
+		if value == "" {
+			t.Fatal("429 response omitted Retry-After")
+		}
+		if _, err := strconv.Atoi(value); err != nil {
+			t.Fatalf("Retry-After %q is not an integer number of seconds", value)
+		}
+	}
+
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT request_count FROM api_rate_limits WHERE bucket_key=$1`, "login:"+testIP).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != attempts {
+		t.Fatalf("persisted request_count = %d, want %d", count, attempts)
 	}
 }
