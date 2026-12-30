@@ -4,8 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"crypto/subtle"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"strings"
@@ -103,4 +103,3 @@ func contextWithPrincipal(r *http.Request, userID string) context.Context {
 }
 
 func bearerExpiry() time.Time { return time.Now().UTC().Add(12 * time.Hour) }
-

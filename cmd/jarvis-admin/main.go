@@ -38,9 +38,13 @@ func main() {
 	}
 	defer pool.Close()
 	tx, err := pool.Begin(ctx)
-	if err != nil { log.Fatal("database transaction failed") }
+	if err != nil {
+		log.Fatal("database transaction failed")
+	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, "LOCK TABLE users IN EXCLUSIVE MODE"); err != nil { log.Fatal("could not lock users table") }
+	if _, err := tx.Exec(ctx, "LOCK TABLE users IN EXCLUSIVE MODE"); err != nil {
+		log.Fatal("could not lock users table")
+	}
 	var count int
 	if err := tx.QueryRow(ctx, "SELECT count(*) FROM users").Scan(&count); err != nil {
 		log.Fatal("could not inspect users table")
@@ -49,17 +53,23 @@ func main() {
 		log.Fatal("bootstrap is disabled because a user already exists; use a reviewed account recovery procedure")
 	}
 	id, err := newUUID()
-	if err != nil { log.Fatal("could not generate user ID") }
+	if err != nil {
+		log.Fatal("could not generate user ID")
+	}
 	if _, err := tx.Exec(ctx, "INSERT INTO users (id, username, password_hash) VALUES ($1, $2, $3)", id, username, hash); err != nil {
 		log.Fatal("could not create owner account")
 	}
-	if err := tx.Commit(ctx); err != nil { log.Fatal("could not commit owner account") }
+	if err := tx.Commit(ctx); err != nil {
+		log.Fatal("could not commit owner account")
+	}
 	fmt.Println("Owner account created:", username)
 }
 
 func newUUID() (string, error) {
 	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil { return "", err }
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
