@@ -55,11 +55,11 @@ Este sprint no amplía el alcance funcional. Cierra las brechas de aceptación d
 
 | Entregable | Estado | Evidencia / pendiente |
 |---|---|---|
-| Auditoría del intercambio de mensajes | En implementación | El evento `message.exchange` se escribe dentro de la misma transacción que los dos mensajes; si falla, se revierte el intercambio. Pendiente prueba de integración PostgreSQL que fuerce fallo de auditoría. |
+| Auditoría del intercambio de mensajes | Implementado; CI pendiente | El evento `message.exchange` comparte transacción con los dos mensajes. Se añadió prueba PostgreSQL que fuerza el fallo del trigger de auditoría y verifica rollback; falta confirmar CI sobre el HEAD final. |
 | Auditoría fail-closed en login/logout/creación de sesión | Implementado, pruebas pendientes | Operaciones y auditoría comparten transacción; fallos devuelven error y revierten. Falta prueba PostgreSQL que fuerce fallo de auditoría. |
-| Integración PostgreSQL y aislamiento multiusuario | Parcial | Runner de migraciones ampliado para rate limits; test de ciclo de migraciones actualizado. Faltan pruebas HTTP multiusuario, auditoría fail-closed y reinicio. |
-| Rate limiting persistente y límites de request | Parcial | Login: ventana fija de 5 intentos/minuto por IP, PostgreSQL y 429 + Retry-After. Falta cobertura de rutas autenticadas, limpieza de buckets y pruebas concurrentes. |
-| Paginación por cursor opaco | Implementado, pruebas pendientes | Cursor de secuencia codificado en base64url, orden cronológico y contrato OpenAPI actualizado. El cursor no es un token de autorización; ownership sigue aplicándose en SQL. |
+| Integración PostgreSQL y aislamiento multiusuario | Parcial | Go Core CI levanta PostgreSQL y aplica migraciones. Prueba HTTP verifica que otro usuario recibe 404 al consultar una sesión ajena. Faltan login/logout audit fail-closed y recuperación tras reinicio. |
+| Rate limiting persistente y límites de request | Parcial | Login: 5 intentos/minuto por IP, contador PostgreSQL atómico y Retry-After calculado con el tiempo restante. Se añadió prueba concurrente de 20 solicitudes; CI pendiente. Faltan bucket de usuario en rutas autenticadas y limpieza de buckets. |
+| Paginación por cursor opaco | Implementado; CI pendiente | Prueba PostgreSQL recorre dos páginas, verifica secuencias y cursor terminal. El cursor no es un token de autorización; ownership sigue aplicándose en SQL. |
 | Validación automática OpenAPI / contratos | Pendiente | CI debe fallar ante contrato inválido o divergencia. |
 | Validación Windows 11/WSL2 | Pendiente | Requiere ejecución en el equipo destino. |
 
