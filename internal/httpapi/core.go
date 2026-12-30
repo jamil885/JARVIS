@@ -87,7 +87,10 @@ func (h *coreHandler) login(w http.ResponseWriter, r *http.Request) {
 	var userID, passwordHash string
 	err := h.pool.QueryRow(r.Context(), `SELECT id::text,password_hash FROM users WHERE lower(username)=lower($1) AND status='active'`, strings.TrimSpace(in.Username)).Scan(&userID, &passwordHash)
 	if err != nil || !verifyPassword(passwordHash, in.Password) {
-		h.pool.Exec(r.Context(), `INSERT INTO audit_events (id,event_type,outcome,request_id) VALUES ($1,'auth.login','denied',$2)`, mustID(), requestID(r))
+		if auditErr := h.writeAudit(r, nil, "", "auth.login", "", nil, "denied"); auditErr != nil {
+			writeAPIError(w, r, http.StatusServiceUnavailable, "AUDIT_UNAVAILABLE", "Could not record authentication attempt", true)
+			return
+		}
 		writeAPIError(w, r, http.StatusUnauthorized, "INVALID_CREDENTIALS", "Invalid username or password", false)
 		return
 	}
@@ -102,24 +105,49 @@ func (h *coreHandler) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	expires := time.Now().UTC().Add(12 * time.Hour)
-	_, err = h.pool.Exec(r.Context(), `INSERT INTO auth_sessions (id,user_id,token_hash,expires_at) VALUES ($1,$2,$3,$4)`, sessionID, userID, digest, expires)
+	tx, err := h.pool.Begin(r.Context())
 	if err != nil {
-		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not create session", false)
+		writeAPIError(w, r, http.StatusServiceUnavailable, "DATABASE_UNAVAILABLE", "Could not begin login transaction", true)
 		return
 	}
-	h.pool.Exec(r.Context(), `INSERT INTO audit_events (id,actor_user_id,event_type,outcome,request_id) VALUES ($1,$2,'auth.login','success',$3)`, mustID(), userID, requestID(r))
+	defer tx.Rollback(r.Context())
+	if _, err = tx.Exec(r.Context(), `INSERT INTO auth_sessions (id,user_id,token_hash,expires_at) VALUES ($1,$2,$3,$4)`, sessionID, userID, digest, expires); err != nil {
+		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not create session", true)
+		return
+	}
+	if err = h.writeAuditTx(r, tx, userID, "auth.login", "", nil, "success"); err != nil {
+		writeAPIError(w, r, http.StatusServiceUnavailable, "AUDIT_UNAVAILABLE", "Could not record login", true)
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not commit login", true)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"access_token": raw, "token_type": "Bearer", "expires_at": expires})
 }
 
 func (h *coreHandler) logout(w http.ResponseWriter, r *http.Request) {
 	userID, _ := currentPrincipal(r)
 	raw := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-	_, err := h.pool.Exec(r.Context(), `UPDATE auth_sessions SET revoked_at=now() WHERE token_hash=$1 AND user_id=$2 AND revoked_at IS NULL`, tokenDigest(raw), userID)
+	tx, err := h.pool.Begin(r.Context())
+	if err != nil {
+		writeAPIError(w, r, http.StatusServiceUnavailable, "DATABASE_UNAVAILABLE", "Could not begin logout transaction", true)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	_, err = tx.Exec(r.Context(), `UPDATE auth_sessions SET revoked_at=now() WHERE token_hash=$1 AND user_id=$2 AND revoked_at IS NULL`, tokenDigest(raw), userID)
 	if err != nil {
 		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not revoke session", true)
 		return
 	}
-	h.pool.Exec(r.Context(), `INSERT INTO audit_events (id,actor_user_id,event_type,outcome,request_id) VALUES ($1,$2,'auth.logout','success',$3)`, mustID(), userID, requestID(r))
+	if err = h.writeAuditTx(r, tx, userID, "auth.logout", "", nil, "success"); err != nil {
+		writeAPIError(w, r, http.StatusServiceUnavailable, "AUDIT_UNAVAILABLE", "Could not record logout", true)
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not commit logout", true)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -143,12 +171,24 @@ func (h *coreHandler) createSession(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not create session", false)
 		return
 	}
-	_, err = h.pool.Exec(r.Context(), `INSERT INTO sessions(id,user_id,title) VALUES($1,$2,$3)`, id, userID, in.Title)
+	tx, err := h.pool.Begin(r.Context())
 	if err != nil {
+		writeAPIError(w, r, http.StatusServiceUnavailable, "DATABASE_UNAVAILABLE", "Could not begin session transaction", true)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	if _, err = tx.Exec(r.Context(), `INSERT INTO sessions(id,user_id,title) VALUES($1,$2,$3)`, id, userID, in.Title); err != nil {
 		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not create session", true)
 		return
 	}
-	h.pool.Exec(r.Context(), `INSERT INTO audit_events(id,actor_user_id,event_type,resource_type,resource_id,outcome,request_id) VALUES($1,$2,'session.create','session',$3,'success',$4)`, mustID(), userID, id, requestID(r))
+	if err = h.writeAuditTx(r, tx, userID, "session.create", "session", &id, "success"); err != nil {
+		writeAPIError(w, r, http.StatusServiceUnavailable, "AUDIT_UNAVAILABLE", "Could not record session creation", true)
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not commit session", true)
+		return
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "title": in.Title, "status": "active", "created_at": time.Now().UTC()})
 }
 
@@ -282,6 +322,22 @@ func (h *coreHandler) createMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"user_message_id": userMessageID, "assistant_message_id": assistantMessageID, "status": "complete", "provider": "mock", "response": answer})
+}
+
+func (h *coreHandler) writeAudit(r *http.Request, tx pgx.Tx, actorID, eventType, resourceType string, resourceID *string, outcome string) error {
+	if tx != nil { return h.writeAuditTx(r, tx, actorID, eventType, resourceType, resourceID, outcome) }
+	tx, err := h.pool.Begin(r.Context())
+	if err != nil { return err }
+	defer tx.Rollback(r.Context())
+	if err := h.writeAuditTx(r, tx, actorID, eventType, resourceType, resourceID, outcome); err != nil { return err }
+	return tx.Commit(r.Context())
+}
+
+func (h *coreHandler) writeAuditTx(r *http.Request, tx pgx.Tx, actorID, eventType, resourceType string, resourceID *string, outcome string) error {
+	auditID, err := newID()
+	if err != nil { return err }
+	_, err = tx.Exec(r.Context(), `INSERT INTO audit_events(id,actor_user_id,event_type,resource_type,resource_id,outcome,request_id) VALUES($1,NULLIF($2,'')::uuid,$3,NULLIF($4,''),$5,$6,$7)`, auditID, actorID, eventType, resourceType, resourceID, outcome, requestID(r))
+	return err
 }
 
 func requestID(r *http.Request) string {
