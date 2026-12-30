@@ -55,15 +55,33 @@ func TestPostgresMigrationLifecycle(t *testing.T) {
 		}
 	}
 	if err := runner.Down(ctx); err != nil {
-		t.Fatalf("down: %v", err)
+		t.Fatalf("rollback latest rate-limit migration: %v", err)
+	}
+	var rateLimitsExists bool
+	if err := db.QueryRowContext(ctx,
+		"SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'api_rate_limits')").Scan(&rateLimitsExists); err != nil {
+		t.Fatal(err)
+	}
+	if rateLimitsExists {
+		t.Fatal("api_rate_limits table still exists after its rollback")
 	}
 	var usersExists bool
 	if err := db.QueryRowContext(ctx,
 		"SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'users')").Scan(&usersExists); err != nil {
 		t.Fatal(err)
 	}
+	if !usersExists {
+		t.Fatal("initial schema was unexpectedly removed by one rollback")
+	}
+	if err := runner.Down(ctx); err != nil {
+		t.Fatalf("rollback initial schema: %v", err)
+	}
+	if err := db.QueryRowContext(ctx,
+		"SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'users')").Scan(&usersExists); err != nil {
+		t.Fatal(err)
+	}
 	if usersExists {
-		t.Fatal("users table still exists after down")
+		t.Fatal("users table still exists after rolling back both migrations")
 	}
 	if err := runner.Up(ctx); err != nil {
 		t.Fatalf("reapply after rollback: %v", err)
