@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -221,32 +222,60 @@ func (h *coreHandler) listMessages(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	rows, err := h.pool.Query(r.Context(), `SELECT id::text,sequence_no,role,content,status,created_at FROM messages WHERE session_id=$1 AND user_id=$2 ORDER BY sequence_no DESC LIMIT $3`, id, userID, limit)
+	var before int64
+	if raw := r.URL.Query().Get("cursor"); raw != "" {
+		decoded, err := base64.RawURLEncoding.DecodeString(raw)
+		if err != nil || len(decoded) == 0 || len(decoded) > 19 {
+			writeAPIError(w, r, 400, "INVALID_CURSOR", "cursor is invalid", false)
+			return
+		}
+		before, err = strconv.ParseInt(string(decoded), 10, 64)
+		if err != nil || before < 1 {
+			writeAPIError(w, r, 400, "INVALID_CURSOR", "cursor is invalid", false)
+			return
+		}
+	}
+	var rows pgx.Rows
+	var err error
+	if before > 0 {
+		rows, err = h.pool.Query(r.Context(), `SELECT id::text,sequence_no,role,content,status,created_at FROM messages WHERE session_id=$1 AND user_id=$2 AND sequence_no<$3 ORDER BY sequence_no DESC LIMIT $4`, id, userID, before, limit+1)
+	} else {
+		rows, err = h.pool.Query(r.Context(), `SELECT id::text,sequence_no,role,content,status,created_at FROM messages WHERE session_id=$1 AND user_id=$2 ORDER BY sequence_no DESC LIMIT $3`, id, userID, limit+1)
+	}
 	if err != nil {
 		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not retrieve messages", true)
 		return
 	}
 	defer rows.Close()
-	items := make([]map[string]any, 0)
+	type messageItem struct {
+		ID string `json:"id"`
+		Sequence int64 `json:"sequence"`
+		Role string `json:"role"`
+		Content string `json:"content"`
+		Status string `json:"status"`
+		CreatedAt time.Time `json:"created_at"`
+	}
+	items := make([]messageItem, 0, limit+1)
 	for rows.Next() {
-		var mid, role, content, status string
-		var seq int64
-		var created time.Time
-		if err := rows.Scan(&mid, &seq, &role, &content, &status, &created); err != nil {
+		var item messageItem
+		if err := rows.Scan(&item.ID, &item.Sequence, &item.Role, &item.Content, &item.Status, &item.CreatedAt); err != nil {
 			writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not read messages", true)
 			return
 		}
-		items = append(items, map[string]any{"id": mid, "sequence": seq, "role": role, "content": content, "status": status, "created_at": created})
+		items = append(items, item)
 	}
 	if rows.Err() != nil {
 		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not read messages", true)
 		return
 	}
-	// Query newest first for bounded reads, then return chronological order.
-	for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
-		items[i], items[j] = items[j], items[i]
+	hasMore := len(items) > limit
+	if hasMore { items = items[:limit] }
+	var nextCursor any
+	if hasMore && len(items) > 0 {
+		nextCursor = base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(items[len(items)-1].Sequence, 10)))
 	}
-	writeJSON(w, 200, map[string]any{"items": items, "next_cursor": nil})
+	for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 { items[i], items[j] = items[j], items[i] }
+	writeJSON(w, 200, map[string]any{"items": items, "next_cursor": nextCursor})
 }
 
 func (h *coreHandler) createMessage(w http.ResponseWriter, r *http.Request) {
