@@ -39,10 +39,10 @@ func TestPostgresMigrationLifecycle(t *testing.T) {
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 1 {
-		t.Fatalf("expected one applied migration, got %d", count)
+	if count != 2 {
+		t.Fatalf("expected two applied migrations, got %d", count)
 	}
-	for _, table := range []string{"users", "auth_sessions", "sessions", "messages", "audit_events"} {
+	for _, table := range []string{"users", "auth_sessions", "sessions", "messages", "audit_events", "api_rate_limits"} {
 		var exists bool
 		err := db.QueryRowContext(ctx,
 			"SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = $1)",
