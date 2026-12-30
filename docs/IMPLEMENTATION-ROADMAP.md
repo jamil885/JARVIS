@@ -49,6 +49,22 @@ Sprint 0 queda cerrado en repositorio/CI. La validación de instalación real en
 6. CI verde, validación OpenAPI y pruebas de contrato.
 7. Probar instalación y flujo completo en Windows 11/WSL2.
 
+## Sprint 1.1 — Hardening del Core (en curso)
+
+Este sprint no amplía el alcance funcional. Cierra las brechas de aceptación del Sprint 1 antes de memoria, herramientas o proveedores LLM reales.
+
+| Entregable | Estado | Evidencia / pendiente |
+|---|---|---|
+| Auditoría del intercambio de mensajes | En implementación | El evento `message.exchange` se escribe dentro de la misma transacción que los dos mensajes; si falla, se revierte el intercambio. Pendiente prueba de integración PostgreSQL que fuerce fallo de auditoría. |
+| Auditoría fail-closed en login/logout/creación de sesión | Pendiente | El resto de rutas todavía contiene escrituras de auditoría best-effort. |
+| Integración PostgreSQL y aislamiento multiusuario | Pendiente | Bootstrap, login/logout, ownership, mensajes y reinicio. |
+| Rate limiting persistente y límites de request | Pendiente | Login y operaciones autenticadas; respuesta 429 + Retry-After. |
+| Paginación por cursor opaco | Pendiente | Cursor estable y orden cronológico; contrato OpenAPI actualizado. |
+| Validación automática OpenAPI / contratos | Pendiente | CI debe fallar ante contrato inválido o divergencia. |
+| Validación Windows 11/WSL2 | Pendiente | Requiere ejecución en el equipo destino. |
+
+No se declara Sprint 1.1 completo hasta que cada fila tenga pruebas reproducibles y CI verde sobre el SHA final.
+
 ## Límites de seguridad
 - No desplegar públicamente en este estado.
 - No hay aún Tool Gateway, Policy Engine general ni herramientas con efectos externos.
