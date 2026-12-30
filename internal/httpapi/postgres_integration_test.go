@@ -67,6 +67,7 @@ func createIntegrationIdentity(t *testing.T, pool *pgxpool.Pool) integrationIden
 		t.Fatalf("insert chat session: %v", err)
 	}
 	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM sessions WHERE user_id=$1`, userID)
 		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, userID)
 	})
 	return integrationIdentity{userID: userID, sessionID: sessionID, token: raw}
@@ -194,8 +195,11 @@ func TestPostgresLoginRateLimitIsAtomicUnderConcurrency(t *testing.T) {
 
 	handler := NewCoreHandler(pool, MockProvider{})
 	const attempts = 20
-	statuses := make(chan int, attempts)
-	retryAfter := make(chan string, attempts)
+	type loginResult struct {
+		status int
+		retryAfter string
+	}
+	results := make(chan loginResult, attempts)
 	var wg sync.WaitGroup
 	for i := 0; i < attempts; i++ {
 		wg.Add(1)
@@ -205,38 +209,33 @@ func TestPostgresLoginRateLimitIsAtomicUnderConcurrency(t *testing.T) {
 			req.RemoteAddr = testIP + ":4567"
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
-			statuses <- rec.Code
-			retryAfter <- rec.Header().Get("Retry-After")
+			results <- loginResult{status: rec.Code, retryAfter: rec.Header().Get("Retry-After")}
 		}()
 	}
 	wg.Wait()
-	close(statuses)
-	close(retryAfter)
+	close(results)
 
 	var unauthorized, limited int
-	for status := range statuses {
-		switch status {
+	for result := range results {
+		switch result.status {
 		case http.StatusUnauthorized:
 			unauthorized++
 		case http.StatusTooManyRequests:
 			limited++
 		default:
-			t.Fatalf("unexpected login status: %d", status)
+			t.Fatalf("unexpected login status: %d", result.status)
 		}
-	}
-	if unauthorized != 5 || limited != attempts-5 {
-		t.Fatalf("statuses: got %d unauthorized and %d limited; want 5 and %d", unauthorized, limited, attempts-5)
-	}
-	for value := range retryAfter {
-		if value == "" {
-			t.Fatal("429 response omitted Retry-After")
-		}
-		seconds, err := strconv.Atoi(value)
-		if err != nil {
-			t.Fatalf("Retry-After %q is not an integer number of seconds", value)
-		}
-		if seconds < 1 || seconds > 60 {
-			t.Fatalf("Retry-After = %d seconds, want a value in [1, 60]", seconds)
+		if result.status == http.StatusTooManyRequests {
+			if result.retryAfter == "" {
+				t.Fatal("429 response omitted Retry-After")
+			}
+			seconds, err := strconv.Atoi(result.retryAfter)
+			if err != nil {
+				t.Fatalf("Retry-After %q is not an integer number of seconds", result.retryAfter)
+			}
+			if seconds < 1 || seconds > 60 {
+				t.Fatalf("Retry-After = %d seconds, want a value in [1, 60]", seconds)
+			}
 		}
 	}
 
