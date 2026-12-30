@@ -231,8 +231,12 @@ func TestPostgresLoginRateLimitIsAtomicUnderConcurrency(t *testing.T) {
 		if value == "" {
 			t.Fatal("429 response omitted Retry-After")
 		}
-		if _, err := strconv.Atoi(value); err != nil {
+		seconds, err := strconv.Atoi(value)
+		if err != nil {
 			t.Fatalf("Retry-After %q is not an integer number of seconds", value)
+		}
+		if seconds < 1 || seconds > 60 {
+			t.Fatalf("Retry-After = %d seconds, want a value in [1, 60]", seconds)
 		}
 	}
 
