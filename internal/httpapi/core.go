@@ -281,11 +281,11 @@ func (h *coreHandler) listMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 	type messageItem struct {
-		ID string `json:"id"`
-		Sequence int64 `json:"sequence"`
-		Role string `json:"role"`
-		Content string `json:"content"`
-		Status string `json:"status"`
+		ID        string    `json:"id"`
+		Sequence  int64     `json:"sequence"`
+		Role      string    `json:"role"`
+		Content   string    `json:"content"`
+		Status    string    `json:"status"`
 		CreatedAt time.Time `json:"created_at"`
 	}
 	items := make([]messageItem, 0, limit+1)
