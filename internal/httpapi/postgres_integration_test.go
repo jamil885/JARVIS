@@ -113,7 +113,7 @@ func TestPostgresSessionOwnershipAndMessageCursor(t *testing.T) {
 	if err := json.Unmarshal(first.Body.Bytes(), &page); err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Items) != 2 || page.Items[0].Sequence != 1 || page.Items[1].Sequence != 2 || page.NextCursor == nil {
+	if len(page.Items) != 2 || page.Items[0].Sequence != 3 || page.Items[1].Sequence != 4 || page.NextCursor == nil {
 		t.Fatalf("unexpected first page: %+v", page)
 	}
 	second := integrationRequest(handler, http.MethodGet, "/api/v1/sessions/"+owner.sessionID+"/messages?limit=2&cursor="+*page.NextCursor, owner.token, nil)
@@ -129,7 +129,7 @@ func TestPostgresSessionOwnershipAndMessageCursor(t *testing.T) {
 	if err := json.Unmarshal(second.Body.Bytes(), &next); err != nil {
 		t.Fatal(err)
 	}
-	if len(next.Items) != 2 || next.Items[0].Sequence != 3 || next.Items[1].Sequence != 4 || next.NextCursor != nil {
+	if len(next.Items) != 2 || next.Items[0].Sequence != 1 || next.Items[1].Sequence != 2 || next.NextCursor != nil {
 		t.Fatalf("unexpected second page: %+v", next)
 	}
 }
