@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -42,7 +43,7 @@ func NewCoreHandler(pool *pgxpool.Pool, provider ModelProvider) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready", "service": "jarvis-core"})
 	})
-	mux.HandleFunc("POST /api/v1/auth/login", h.login)
+	mux.Handle("POST /api/v1/auth/login", h.loginRateLimit(http.HandlerFunc(h.login)))
 	protected := http.NewServeMux()
 	protected.HandleFunc("POST /api/v1/auth/logout", h.logout)
 	protected.HandleFunc("POST /api/v1/sessions", h.createSession)
@@ -51,6 +52,34 @@ func NewCoreHandler(pool *pgxpool.Pool, provider ModelProvider) http.Handler {
 	protected.HandleFunc("POST /api/v1/sessions/{sessionID}/messages", h.createMessage)
 	mux.Handle("/", authMiddleware(pool, protected))
 	return requestIDMiddleware(mux)
+}
+
+func (h *coreHandler) loginRateLimit(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ip, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil { ip = r.RemoteAddr }
+		if ip == "" { ip = "unknown" }
+		key := "login:" + ip
+		var allowed bool
+		err = h.pool.QueryRow(r.Context(), `
+			INSERT INTO api_rate_limits(bucket_key, window_started_at, request_count)
+			VALUES ($1, now(), 1)
+			ON CONFLICT (bucket_key) DO UPDATE SET
+				window_started_at = CASE WHEN api_rate_limits.window_started_at <= now() - interval '1 minute' THEN now() ELSE api_rate_limits.window_started_at END,
+				request_count = CASE WHEN api_rate_limits.window_started_at <= now() - interval '1 minute' THEN 1 ELSE api_rate_limits.request_count + 1 END
+			RETURNING request_count <= 5
+		`, key).Scan(&allowed)
+		if err != nil {
+			writeAPIError(w, r, http.StatusServiceUnavailable, "RATE_LIMIT_UNAVAILABLE", "Could not verify request limit", true)
+			return
+		}
+		if !allowed {
+			w.Header().Set("Retry-After", "60")
+			writeAPIError(w, r, http.StatusTooManyRequests, "RATE_LIMITED", "Too many login attempts", true)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func writeAPIError(w http.ResponseWriter, r *http.Request, status int, code, message string, retryable bool) {
