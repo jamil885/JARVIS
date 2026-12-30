@@ -21,7 +21,7 @@ type integrationIdentity struct {
 
 func integrationPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv("JARVIS_TEST_DATABASE_URL")
+	dsn := os.Getenv("JARVIS_HTTP_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("JARVIS_TEST_DATABASE_URL is not configured")
 	}
@@ -115,17 +115,20 @@ func TestPostgresMessageAuditFailureRollsBackExchange(t *testing.T) {
 	identity := createIntegrationIdentity(t, pool)
 	ctx := context.Background()
 	_, err := pool.Exec(ctx, `
-		CREATE OR REPLACE FUNCTION jarvis_test_reject_message_audit() RETURNS trigger AS $$
+		CREATE OR REPLACE FUNCTION jarvis_test_reject_message_audit() RETURNS trigger AS $
 		BEGIN
 			IF NEW.event_type = 'message.exchange' THEN
 				RAISE EXCEPTION 'forced audit failure';
 			END IF;
 			RETURN NEW;
 		END;
-		$$ LANGUAGE plpgsql;
+		$ LANGUAGE plpgsql
+	`)
+	if err != nil { t.Fatalf("create audit failure function: %v", err) }
+	_, err = pool.Exec(ctx, `
 		CREATE TRIGGER jarvis_test_reject_message_audit
 		BEFORE INSERT ON audit_events FOR EACH ROW
-		EXECUTE FUNCTION jarvis_test_reject_message_audit();
+		EXECUTE FUNCTION jarvis_test_reject_message_audit()
 	`)
 	if err != nil { t.Fatalf("install audit failure trigger: %v", err) }
 	t.Cleanup(func() {
