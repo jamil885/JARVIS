@@ -71,11 +71,38 @@ python -m pytest -q
 
 No se deben añadir nuevas capacidades de producto a FastAPI salvo componentes especializados detrás de una interfaz explícita.
 
+## Identidad y chat local (Sprint 1 en desarrollo)
+
+Aplica migraciones y crea el primer propietario de forma local y explícita. No existe registro público:
+
+```bash
+export JARVIS_DATABASE_URL='postgres://jarvis:TU_CLAVE@127.0.0.1:5432/jarvis?sslmode=disable'
+export JARVIS_ADMIN_USERNAME='owner'
+read -s JARVIS_ADMIN_PASSWORD
+export JARVIS_ADMIN_PASSWORD
+go run ./cmd/jarvis-admin create-user
+unset JARVIS_ADMIN_PASSWORD
+```
+
+Inicia el servidor y autentícate:
+
+```bash
+go run ./cmd/jarvis-server
+curl -X POST http://127.0.0.1:8080/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"owner","password":"TU_CLAVE"}'
+```
+
+El login devuelve un token opaco Bearer con 12 horas de vigencia; el servidor almacena solo su SHA-256. Usa el token en `Authorization: Bearer <token>`. Para crear sesión, enviar mensajes, leer historial y cerrar sesión consulta [OpenAPI](docs/openapi.yaml). El proveedor de conversación es **mock determinista**: no llama a servicios externos ni es todavía un LLM real.
+
 ## Seguridad y límites actuales
 
 - Desarrollo local; **no desplegar públicamente**.
-- El core Go aún no ofrece identidad, sesiones persistentes, autorización por recurso ni Tool Gateway.
-- No exponer endpoints sensibles hasta implementar autenticación, autorización, auditoría y pruebas negativas.
+- Contraseñas con Argon2id (64 MiB, 3 iteraciones); tokens opacos aleatorios, digest persistido, expiración y revocación.
+- Las rutas de sesiones requieren autenticación; ownership se verifica en SQL y la sesión ajena se presenta como 404.
+- Bootstrap bloqueado después de crear el primer usuario; no hay registro abierto.
+- Todavía faltan rate limiting persistente para login, recuperación/rotación de credenciales, paginación por cursor, streaming, E2E de reinicio y pruebas de concurrencia.
+- No hay Tool Gateway ni ejecución de herramientas; no exponer endpoints sensibles a Internet.
 - Nunca almacenar tokens en claro ni registrar credenciales, secretos o prompts sensibles.
 - Las salidas del modelo no autorizan acciones; las políticas deterministas son independientes del LLM.
 - PostgreSQL es la fuente de verdad; índices y embeddings no sustituyen ACL ni procedencia.
