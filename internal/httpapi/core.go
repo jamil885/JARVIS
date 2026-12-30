@@ -57,8 +57,12 @@ func NewCoreHandler(pool *pgxpool.Pool, provider ModelProvider) http.Handler {
 func (h *coreHandler) loginRateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ip, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil { ip = r.RemoteAddr }
-		if ip == "" { ip = "unknown" }
+		if err != nil {
+			ip = r.RemoteAddr
+		}
+		if ip == "" {
+			ip = "unknown"
+		}
 		key := "login:" + ip
 		var allowed bool
 		err = h.pool.QueryRow(r.Context(), `
@@ -298,12 +302,16 @@ func (h *coreHandler) listMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hasMore := len(items) > limit
-	if hasMore { items = items[:limit] }
+	if hasMore {
+		items = items[:limit]
+	}
 	var nextCursor any
 	if hasMore && len(items) > 0 {
 		nextCursor = base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(items[len(items)-1].Sequence, 10)))
 	}
-	for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 { items[i], items[j] = items[j], items[i] }
+	for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
+		items[i], items[j] = items[j], items[i]
+	}
 	writeJSON(w, 200, map[string]any{"items": items, "next_cursor": nextCursor})
 }
 
@@ -383,17 +391,25 @@ func (h *coreHandler) createMessage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *coreHandler) writeAudit(r *http.Request, tx pgx.Tx, actorID, eventType, resourceType string, resourceID *string, outcome string) error {
-	if tx != nil { return h.writeAuditTx(r, tx, actorID, eventType, resourceType, resourceID, outcome) }
+	if tx != nil {
+		return h.writeAuditTx(r, tx, actorID, eventType, resourceType, resourceID, outcome)
+	}
 	tx, err := h.pool.Begin(r.Context())
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	defer tx.Rollback(r.Context())
-	if err := h.writeAuditTx(r, tx, actorID, eventType, resourceType, resourceID, outcome); err != nil { return err }
+	if err := h.writeAuditTx(r, tx, actorID, eventType, resourceType, resourceID, outcome); err != nil {
+		return err
+	}
 	return tx.Commit(r.Context())
 }
 
 func (h *coreHandler) writeAuditTx(r *http.Request, tx pgx.Tx, actorID, eventType, resourceType string, resourceID *string, outcome string) error {
 	auditID, err := newID()
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	_, err = tx.Exec(r.Context(), `INSERT INTO audit_events(id,actor_user_id,event_type,resource_type,resource_id,outcome,request_id) VALUES($1,NULLIF($2,'')::uuid,$3,NULLIF($4,''),$5,$6,$7)`, auditID, actorID, eventType, resourceType, resourceID, outcome, requestID(r))
 	return err
 }
