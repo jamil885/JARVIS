@@ -250,7 +250,6 @@ func TestPostgresLoginRateLimitIsAtomicUnderConcurrency(t *testing.T) {
 	}
 }
 
-
 func installAuditFailureTrigger(t *testing.T, pool *pgxpool.Pool, eventType string) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(), fmt.Sprintf(`
@@ -388,7 +387,6 @@ func TestPostgresRateLimitSurvivesHandlerRestart(t *testing.T) {
 		t.Fatalf("persisted request_count = %d, want 6", count)
 	}
 }
-
 
 func TestPostgresAuthenticatedUserRateLimit(t *testing.T) {
 	pool := integrationPool(t)
