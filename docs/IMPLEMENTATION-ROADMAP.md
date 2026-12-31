@@ -55,15 +55,15 @@ Este sprint no amplía el alcance funcional. Cierra las brechas de aceptación d
 
 | Entregable | Estado | Evidencia / pendiente |
 |---|---|---|
-| Auditoría del intercambio de mensajes | Implementado; CI pendiente | El evento `message.exchange` comparte transacción con los dos mensajes. Se añadió prueba PostgreSQL que fuerza el fallo del trigger de auditoría y verifica rollback; falta confirmar CI sobre el HEAD final. |
-| Auditoría fail-closed en login/logout/creación de sesión | Implementado, pruebas pendientes | Operaciones y auditoría comparten transacción; fallos devuelven error y revierten. Falta prueba PostgreSQL que fuerce fallo de auditoría. |
-| Integración PostgreSQL y aislamiento multiusuario | Parcial | Go Core CI levanta PostgreSQL y aplica migraciones. Prueba HTTP verifica que otro usuario recibe 404 al consultar una sesión ajena. Faltan login/logout audit fail-closed y recuperación tras reinicio. |
-| Rate limiting persistente y límites de request | Parcial | Login: 5 intentos/minuto por IP, contador PostgreSQL atómico y Retry-After calculado con el tiempo restante. Se añadió prueba concurrente de 20 solicitudes; CI pendiente. Faltan bucket de usuario en rutas autenticadas y limpieza de buckets. |
+| Auditoría del intercambio de mensajes | Implementado; CI pendiente | El evento `message.exchange` comparte transacción con ambos mensajes. Test PostgreSQL fuerza el fallo de auditoría y verifica rollback; pendiente CI del HEAD actualizado. |
+| Auditoría fail-closed en login/logout/creación de sesión | Implementado; pruebas añadidas | Tests PostgreSQL fuerzan fallos en login exitoso, logout y creación de sesión; verifican 503 y rollback/no revocación. Pendiente CI del HEAD actualizado. |
+| Integración PostgreSQL y aislamiento multiusuario | Parcial | Go Core CI levanta PostgreSQL y aplica migraciones; ownership y rollback de auditoría tienen pruebas. Persistencia de rate limit se prueba con un handler nuevo (simulación de reinicio de proceso), no con reinicio real de PostgreSQL. |
+| Rate limiting persistente y límites de request | Parcial | Login: 5/min por IP; rutas autenticadas: 120/min por usuario. Contadores PostgreSQL atómicos, Retry-After y pruebas de concurrencia, persistencia tras recrear handler y límite autenticado. Falta política/ejecución de limpieza de buckets. |
 | Paginación por cursor opaco | Implementado; CI pendiente | Prueba PostgreSQL recorre dos páginas, verifica secuencias y cursor terminal. El cursor no es un token de autorización; ownership sigue aplicándose en SQL. |
-| Validación automática OpenAPI / contratos | Pendiente | CI debe fallar ante contrato inválido o divergencia. |
+| Validación automática OpenAPI / contratos | Implementada; CI pendiente | API CI instala `openapi-spec-validator` y valida `docs/openapi.yaml` en cada ejecución. |
 | Validación Windows 11/WSL2 | Pendiente | Requiere ejecución en el equipo destino. |
 
-No se declara Sprint 1.1 completo hasta que cada fila tenga pruebas reproducibles y CI verde sobre el SHA final.
+No se declara Sprint 1.1 completo hasta que las pruebas nuevas pasen en CI, se defina la limpieza de buckets y se complete la validación Windows 11/WSL2 en el equipo destino.
 
 ## Límites de seguridad
 - No desplegar públicamente en este estado.
