@@ -56,6 +56,10 @@ func NewCoreHandler(pool *pgxpool.Pool, provider ModelProvider) http.Handler {
 
 func (h *coreHandler) loginRateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := h.cleanupRateLimitBuckets(r); err != nil {
+			writeAPIError(w, r, http.StatusServiceUnavailable, "RATE_LIMIT_UNAVAILABLE", "Could not maintain request limits", true)
+			return
+		}
 		ip, _, err := net.SplitHostPort(r.RemoteAddr)
 		if err != nil {
 			ip = r.RemoteAddr
@@ -91,6 +95,10 @@ func (h *coreHandler) loginRateLimit(next http.Handler) http.Handler {
 
 func (h *coreHandler) userRateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := h.cleanupRateLimitBuckets(r); err != nil {
+			writeAPIError(w, r, http.StatusServiceUnavailable, "RATE_LIMIT_UNAVAILABLE", "Could not maintain request limits", true)
+			return
+		}
 		userID, ok := currentPrincipal(r)
 		if !ok {
 			writeAPIError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication required", false)
@@ -120,6 +128,37 @@ func (h *coreHandler) userRateLimit(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (h *coreHandler) cleanupRateLimitBuckets(r *http.Request) error {
+	var cleanupDue bool
+	err := h.pool.QueryRow(r.Context(), `
+		WITH tick AS (
+			INSERT INTO api_rate_limits(bucket_key, window_started_at, request_count)
+			VALUES ('maintenance:rate-limit-cleanup', now(), 1)
+			ON CONFLICT (bucket_key) DO UPDATE SET
+				window_started_at = CASE
+					WHEN api_rate_limits.window_started_at <= now() - interval '24 hours' THEN now()
+					ELSE api_rate_limits.window_started_at
+				END,
+				request_count = CASE
+					WHEN api_rate_limits.window_started_at <= now() - interval '24 hours' THEN 1
+					ELSE api_rate_limits.request_count + 1
+				END,
+				updated_at = now()
+			RETURNING request_count
+		),
+		cleanup AS (
+			DELETE FROM api_rate_limits
+			WHERE bucket_key <> 'maintenance:rate-limit-cleanup'
+			  AND updated_at < now() - interval '24 hours'
+			  AND (SELECT request_count FROM tick) % 100 = 0
+			RETURNING 1
+		)
+		SELECT request_count % 100 = 0 FROM tick
+	`).Scan(&cleanupDue)
+	_ = cleanupDue // The data-modifying CTE performs cleanup when the 100-request threshold is reached.
+	return err
 }
 
 func writeAPIError(w http.ResponseWriter, r *http.Request, status int, code, message string, retryable bool) {
