@@ -417,3 +417,37 @@ func TestPostgresAuthenticatedUserRateLimit(t *testing.T) {
 		t.Fatalf("persisted user request_count = %d, want 121", count)
 	}
 }
+
+
+func TestPostgresRateLimitBucketCleanup(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := context.Background()
+	const staleKey = "test:stale-rate-limit-bucket"
+	const maintenanceKey = "maintenance:rate-limit-cleanup"
+	if _, err := pool.Exec(ctx, `DELETE FROM api_rate_limits WHERE bucket_key IN ($1,$2)`, staleKey, maintenanceKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO api_rate_limits(bucket_key,window_started_at,request_count,updated_at)
+		VALUES($1,now()-interval '25 hours',1,now()-interval '25 hours')
+	`, staleKey); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM api_rate_limits WHERE bucket_key IN ($1,$2)`, staleKey, maintenanceKey)
+	})
+	handler := &coreHandler{pool: pool}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	for i := 0; i < 100; i++ {
+		if err := handler.cleanupRateLimitBuckets(req); err != nil {
+			t.Fatalf("cleanup tick %d: %v", i+1, err)
+		}
+	}
+	var exists bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM api_rate_limits WHERE bucket_key=$1)`, staleKey).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	if exists {
+		t.Fatal("stale rate-limit bucket was not deleted after cleanup threshold")
+	}
+}
