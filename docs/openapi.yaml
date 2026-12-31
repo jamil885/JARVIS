@@ -127,15 +127,19 @@ paths:
           description: Cursor opaco devuelto por la página anterior.
           schema: { type: string, minLength: 1, maxLength: 64 }
       responses:
-        '200': { description: Historial cronológico paginado mediante cursor opaco
+        '200':
+          description: Historial cronológico paginado mediante cursor opaco
           content:
             application/json:
               schema:
                 type: object
                 required: [items, next_cursor]
                 properties:
-                  items: { type: array, items: { type: object } }
-                  next_cursor: { type: [string, 'null'] } }
+                  items:
+                    type: array
+                    items: { type: object }
+                  next_cursor:
+                    type: [string, 'null']
         '404': { description: Sesión no visible }
         '429': { description: Límite de solicitudes excedido }
         '503': { description: No fue posible verificar el límite }
