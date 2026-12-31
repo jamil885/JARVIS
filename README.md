@@ -101,7 +101,7 @@ El login devuelve un token opaco Bearer con 12 horas de vigencia; el servidor al
 - Contraseñas con Argon2id (64 MiB, 3 iteraciones); tokens opacos aleatorios, digest persistido, expiración y revocación.
 - Las rutas de sesiones requieren autenticación; ownership se verifica en SQL y la sesión ajena se presenta como 404.
 - Bootstrap bloqueado después de crear el primer usuario; no hay registro abierto.
-- Rate limiting persistente: login limitado a 5 intentos/minuto por IP y rutas autenticadas a 120 solicitudes/minuto por usuario. Los contadores viven en PostgreSQL; la limpieza/retención de buckets sigue pendiente.
+- Rate limiting persistente: login limitado a 5 intentos/minuto por IP y rutas autenticadas a 120 solicitudes/minuto por usuario. Los contadores viven en PostgreSQL; los buckets inactivos por más de 24 horas se limpian oportunísticamente cada 100 solicitudes.
 - Historial paginado cronológicamente mediante cursor; ownership se sigue verificando en SQL. El cursor no es un token de autorización.
 - Auditoría transaccional fail-closed en login/logout/creación de sesión e intercambio de mensajes; las pruebas PostgreSQL están añadidas y pendientes de CI en el HEAD actual.
 - Persistencia del límite verificada recreando el handler; falta una prueba de reinicio real de PostgreSQL y validación local Windows 11/WSL2.
