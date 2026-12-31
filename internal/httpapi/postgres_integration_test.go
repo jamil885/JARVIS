@@ -450,3 +450,42 @@ func TestPostgresRateLimitBucketCleanup(t *testing.T) {
 		t.Fatal("stale rate-limit bucket was not deleted after cleanup threshold")
 	}
 }
+
+
+func TestPostgresDeniedLoginAuditFailureIsFailClosed(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := context.Background()
+	userID, err := newID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	passwordHash, err := hashPassword("correct-horse-battery-staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	username := "audit-denied-" + userID
+	if _, err := pool.Exec(ctx, `INSERT INTO users(id, username, password_hash) VALUES($1,$2,$3)`, userID, username, passwordHash); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM auth_sessions WHERE user_id=$1`, userID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, userID)
+	})
+	installAuditFailureTrigger(t, pool, "auth.login")
+	handler := NewCoreHandler(pool, MockProvider{})
+	body := []byte(fmt.Sprintf(`{"username":%q,"password":"incorrect-password"}`, username))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(body))
+	req.RemoteAddr = "198.51.100.46:4567"
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("denied login status = %d, want 503: %s", rec.Code, rec.Body.String())
+	}
+	var sessions int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM auth_sessions WHERE user_id=$1`, userID).Scan(&sessions); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != 0 {
+		t.Fatalf("auth sessions after denied login audit failure = %d, want 0", sessions)
+	}
+}
