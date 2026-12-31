@@ -451,7 +451,6 @@ func TestPostgresRateLimitBucketCleanup(t *testing.T) {
 	}
 }
 
-
 func TestPostgresDeniedLoginAuditFailureIsFailClosed(t *testing.T) {
 	pool := integrationPool(t)
 	ctx := context.Background()
