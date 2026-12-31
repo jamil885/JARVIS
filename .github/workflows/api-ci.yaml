@@ -15,4 +15,6 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -e '.[dev]'
       - run: python -m ruff check jarvis_api tests
+      - name: Validate Go Core OpenAPI contract
+        run: python -m openapi_spec_validator ../../docs/openapi.yaml
       - run: python -m pytest -q

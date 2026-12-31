@@ -39,10 +39,10 @@ func TestPostgresMigrationLifecycle(t *testing.T) {
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 1 {
-		t.Fatalf("expected one applied migration, got %d", count)
+	if count != 2 {
+		t.Fatalf("expected two applied migrations, got %d", count)
 	}
-	for _, table := range []string{"users", "auth_sessions", "sessions", "messages", "audit_events"} {
+	for _, table := range []string{"users", "auth_sessions", "sessions", "messages", "audit_events", "api_rate_limits"} {
 		var exists bool
 		err := db.QueryRowContext(ctx,
 			"SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = $1)",
@@ -55,15 +55,33 @@ func TestPostgresMigrationLifecycle(t *testing.T) {
 		}
 	}
 	if err := runner.Down(ctx); err != nil {
-		t.Fatalf("down: %v", err)
+		t.Fatalf("rollback latest rate-limit migration: %v", err)
+	}
+	var rateLimitsExists bool
+	if err := db.QueryRowContext(ctx,
+		"SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'api_rate_limits')").Scan(&rateLimitsExists); err != nil {
+		t.Fatal(err)
+	}
+	if rateLimitsExists {
+		t.Fatal("api_rate_limits table still exists after its rollback")
 	}
 	var usersExists bool
 	if err := db.QueryRowContext(ctx,
 		"SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'users')").Scan(&usersExists); err != nil {
 		t.Fatal(err)
 	}
+	if !usersExists {
+		t.Fatal("initial schema was unexpectedly removed by one rollback")
+	}
+	if err := runner.Down(ctx); err != nil {
+		t.Fatalf("rollback initial schema: %v", err)
+	}
+	if err := db.QueryRowContext(ctx,
+		"SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'users')").Scan(&usersExists); err != nil {
+		t.Fatal(err)
+	}
 	if usersExists {
-		t.Fatal("users table still exists after down")
+		t.Fatal("users table still exists after rolling back both migrations")
 	}
 	if err := runner.Up(ctx); err != nil {
 		t.Fatalf("reapply after rollback: %v", err)

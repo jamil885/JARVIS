@@ -58,12 +58,18 @@ paths:
                   expires_at: { type: string, format: date-time }
         '401':
           description: Credenciales inválidas
+        '429':
+          description: Límite de intentos de login excedido
+        '503':
+          description: No fue posible verificar el límite o registrar auditoría
   /api/v1/auth/logout:
     post:
       security: [{ bearerAuth: [] }]
       responses:
         '204': { description: Token revocado }
         '401': { description: No autenticado }
+        '429': { description: Límite de solicitudes excedido }
+        '503': { description: No fue posible verificar el límite o registrar auditoría }
   /api/v1/sessions:
     post:
       security: [{ bearerAuth: [] }]
@@ -89,6 +95,8 @@ paths:
                   status: { type: string }
                   created_at: { type: string, format: date-time }
         '401': { description: No autenticado }
+        '429': { description: Límite de solicitudes excedido }
+        '503': { description: No fue posible verificar el límite o registrar auditoría }
   /api/v1/sessions/{sessionID}:
     get:
       security: [{ bearerAuth: [] }]
@@ -100,6 +108,8 @@ paths:
       responses:
         '200': { description: Sesión propia }
         '404': { description: No existe o no pertenece al usuario }
+        '429': { description: Límite de solicitudes excedido }
+        '503': { description: No fue posible verificar el límite }
   /api/v1/sessions/{sessionID}/messages:
     parameters:
       - in: path
@@ -112,9 +122,27 @@ paths:
         - in: query
           name: limit
           schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - in: query
+          name: cursor
+          description: Cursor opaco devuelto por la página anterior.
+          schema: { type: string, minLength: 1, maxLength: 64 }
       responses:
-        '200': { description: Historial cronológico paginado por límite (cursor pendiente) }
+        '200':
+          description: Historial cronológico paginado mediante cursor opaco
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { type: object }
+                  next_cursor:
+                    type: [string, 'null']
         '404': { description: Sesión no visible }
+        '429': { description: Límite de solicitudes excedido }
+        '503': { description: No fue posible verificar el límite }
     post:
       security: [{ bearerAuth: [] }]
       requestBody:
@@ -142,6 +170,8 @@ paths:
                   response: { type: string }
         '404': { description: Sesión no visible }
         '400': { description: Payload inválido }
+        '429': { description: Límite de solicitudes excedido }
+        '503': { description: No fue posible verificar el límite o registrar auditoría }
 components:
   securitySchemes:
     bearerAuth:

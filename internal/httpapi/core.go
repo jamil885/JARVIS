@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -41,15 +43,122 @@ func NewCoreHandler(pool *pgxpool.Pool, provider ModelProvider) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready", "service": "jarvis-core"})
 	})
-	mux.HandleFunc("POST /api/v1/auth/login", h.login)
+	mux.Handle("POST /api/v1/auth/login", h.loginRateLimit(http.HandlerFunc(h.login)))
 	protected := http.NewServeMux()
 	protected.HandleFunc("POST /api/v1/auth/logout", h.logout)
 	protected.HandleFunc("POST /api/v1/sessions", h.createSession)
 	protected.HandleFunc("GET /api/v1/sessions/{sessionID}", h.getSession)
 	protected.HandleFunc("GET /api/v1/sessions/{sessionID}/messages", h.listMessages)
 	protected.HandleFunc("POST /api/v1/sessions/{sessionID}/messages", h.createMessage)
-	mux.Handle("/", authMiddleware(pool, protected))
+	mux.Handle("/", authMiddleware(pool, h.userRateLimit(protected)))
 	return requestIDMiddleware(mux)
+}
+
+func (h *coreHandler) loginRateLimit(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := h.cleanupRateLimitBuckets(r); err != nil {
+			writeAPIError(w, r, http.StatusServiceUnavailable, "RATE_LIMIT_UNAVAILABLE", "Could not maintain request limits", true)
+			return
+		}
+		ip, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			ip = r.RemoteAddr
+		}
+		if ip == "" {
+			ip = "unknown"
+		}
+		key := "login:" + ip
+		var allowed bool
+		var retryAfter int
+		err = h.pool.QueryRow(r.Context(), `
+			INSERT INTO api_rate_limits(bucket_key, window_started_at, request_count)
+			VALUES ($1, now(), 1)
+			ON CONFLICT (bucket_key) DO UPDATE SET
+				window_started_at = CASE WHEN api_rate_limits.window_started_at <= now() - interval '1 minute' THEN now() ELSE api_rate_limits.window_started_at END,
+				request_count = CASE WHEN api_rate_limits.window_started_at <= now() - interval '1 minute' THEN 1 ELSE api_rate_limits.request_count + 1 END,
+				updated_at = now()
+			RETURNING request_count <= 5,
+				GREATEST(1, CEIL(EXTRACT(EPOCH FROM (window_started_at + interval '1 minute' - now()))))::int
+		`, key).Scan(&allowed, &retryAfter)
+		if err != nil {
+			writeAPIError(w, r, http.StatusServiceUnavailable, "RATE_LIMIT_UNAVAILABLE", "Could not verify request limit", true)
+			return
+		}
+		if !allowed {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+			writeAPIError(w, r, http.StatusTooManyRequests, "RATE_LIMITED", "Too many login attempts", true)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (h *coreHandler) userRateLimit(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := h.cleanupRateLimitBuckets(r); err != nil {
+			writeAPIError(w, r, http.StatusServiceUnavailable, "RATE_LIMIT_UNAVAILABLE", "Could not maintain request limits", true)
+			return
+		}
+		userID, ok := currentPrincipal(r)
+		if !ok {
+			writeAPIError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication required", false)
+			return
+		}
+		key := "user:" + userID
+		var allowed bool
+		var retryAfter int
+		err := h.pool.QueryRow(r.Context(), `
+			INSERT INTO api_rate_limits(bucket_key, window_started_at, request_count)
+			VALUES ($1, now(), 1)
+			ON CONFLICT (bucket_key) DO UPDATE SET
+				window_started_at = CASE WHEN api_rate_limits.window_started_at <= now() - interval '1 minute' THEN now() ELSE api_rate_limits.window_started_at END,
+				request_count = CASE WHEN api_rate_limits.window_started_at <= now() - interval '1 minute' THEN 1 ELSE api_rate_limits.request_count + 1 END,
+				updated_at = now()
+			RETURNING request_count <= 120,
+				GREATEST(1, CEIL(EXTRACT(EPOCH FROM (window_started_at + interval '1 minute' - now()))))::int
+		`, key).Scan(&allowed, &retryAfter)
+		if err != nil {
+			writeAPIError(w, r, http.StatusServiceUnavailable, "RATE_LIMIT_UNAVAILABLE", "Could not verify request limit", true)
+			return
+		}
+		if !allowed {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+			writeAPIError(w, r, http.StatusTooManyRequests, "RATE_LIMITED", "Too many requests", true)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (h *coreHandler) cleanupRateLimitBuckets(r *http.Request) error {
+	var cleanupDue bool
+	err := h.pool.QueryRow(r.Context(), `
+		WITH tick AS (
+			INSERT INTO api_rate_limits(bucket_key, window_started_at, request_count)
+			VALUES ('maintenance:rate-limit-cleanup', now(), 1)
+			ON CONFLICT (bucket_key) DO UPDATE SET
+				window_started_at = CASE
+					WHEN api_rate_limits.window_started_at <= now() - interval '24 hours' THEN now()
+					ELSE api_rate_limits.window_started_at
+				END,
+				request_count = CASE
+					WHEN api_rate_limits.window_started_at <= now() - interval '24 hours' THEN 1
+					ELSE api_rate_limits.request_count + 1
+				END,
+				updated_at = now()
+			RETURNING request_count
+		),
+		cleanup AS (
+			DELETE FROM api_rate_limits
+			WHERE bucket_key <> 'maintenance:rate-limit-cleanup'
+			  AND updated_at < now() - interval '24 hours'
+			  AND (SELECT request_count FROM tick) % 100 = 0
+			RETURNING 1
+		)
+		SELECT request_count % 100 = 0 FROM tick
+	`).Scan(&cleanupDue)
+	_ = cleanupDue // The data-modifying CTE performs cleanup when the 100-request threshold is reached.
+	return err
 }
 
 func writeAPIError(w http.ResponseWriter, r *http.Request, status int, code, message string, retryable bool) {
@@ -87,7 +196,10 @@ func (h *coreHandler) login(w http.ResponseWriter, r *http.Request) {
 	var userID, passwordHash string
 	err := h.pool.QueryRow(r.Context(), `SELECT id::text,password_hash FROM users WHERE lower(username)=lower($1) AND status='active'`, strings.TrimSpace(in.Username)).Scan(&userID, &passwordHash)
 	if err != nil || !verifyPassword(passwordHash, in.Password) {
-		h.pool.Exec(r.Context(), `INSERT INTO audit_events (id,event_type,outcome,request_id) VALUES ($1,'auth.login','denied',$2)`, mustID(), requestID(r))
+		if auditErr := h.writeAudit(r, nil, "", "auth.login", "", nil, "denied"); auditErr != nil {
+			writeAPIError(w, r, http.StatusServiceUnavailable, "AUDIT_UNAVAILABLE", "Could not record authentication attempt", true)
+			return
+		}
 		writeAPIError(w, r, http.StatusUnauthorized, "INVALID_CREDENTIALS", "Invalid username or password", false)
 		return
 	}
@@ -102,24 +214,49 @@ func (h *coreHandler) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	expires := time.Now().UTC().Add(12 * time.Hour)
-	_, err = h.pool.Exec(r.Context(), `INSERT INTO auth_sessions (id,user_id,token_hash,expires_at) VALUES ($1,$2,$3,$4)`, sessionID, userID, digest, expires)
+	tx, err := h.pool.Begin(r.Context())
 	if err != nil {
-		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not create session", false)
+		writeAPIError(w, r, http.StatusServiceUnavailable, "DATABASE_UNAVAILABLE", "Could not begin login transaction", true)
 		return
 	}
-	h.pool.Exec(r.Context(), `INSERT INTO audit_events (id,actor_user_id,event_type,outcome,request_id) VALUES ($1,$2,'auth.login','success',$3)`, mustID(), userID, requestID(r))
+	defer tx.Rollback(r.Context())
+	if _, err = tx.Exec(r.Context(), `INSERT INTO auth_sessions (id,user_id,token_hash,expires_at) VALUES ($1,$2,$3,$4)`, sessionID, userID, digest, expires); err != nil {
+		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not create session", true)
+		return
+	}
+	if err = h.writeAuditTx(r, tx, userID, "auth.login", "", nil, "success"); err != nil {
+		writeAPIError(w, r, http.StatusServiceUnavailable, "AUDIT_UNAVAILABLE", "Could not record login", true)
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not commit login", true)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"access_token": raw, "token_type": "Bearer", "expires_at": expires})
 }
 
 func (h *coreHandler) logout(w http.ResponseWriter, r *http.Request) {
 	userID, _ := currentPrincipal(r)
 	raw := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-	_, err := h.pool.Exec(r.Context(), `UPDATE auth_sessions SET revoked_at=now() WHERE token_hash=$1 AND user_id=$2 AND revoked_at IS NULL`, tokenDigest(raw), userID)
+	tx, err := h.pool.Begin(r.Context())
+	if err != nil {
+		writeAPIError(w, r, http.StatusServiceUnavailable, "DATABASE_UNAVAILABLE", "Could not begin logout transaction", true)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	_, err = tx.Exec(r.Context(), `UPDATE auth_sessions SET revoked_at=now() WHERE token_hash=$1 AND user_id=$2 AND revoked_at IS NULL`, tokenDigest(raw), userID)
 	if err != nil {
 		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not revoke session", true)
 		return
 	}
-	h.pool.Exec(r.Context(), `INSERT INTO audit_events (id,actor_user_id,event_type,outcome,request_id) VALUES ($1,$2,'auth.logout','success',$3)`, mustID(), userID, requestID(r))
+	if err = h.writeAuditTx(r, tx, userID, "auth.logout", "", nil, "success"); err != nil {
+		writeAPIError(w, r, http.StatusServiceUnavailable, "AUDIT_UNAVAILABLE", "Could not record logout", true)
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not commit logout", true)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -143,12 +280,24 @@ func (h *coreHandler) createSession(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not create session", false)
 		return
 	}
-	_, err = h.pool.Exec(r.Context(), `INSERT INTO sessions(id,user_id,title) VALUES($1,$2,$3)`, id, userID, in.Title)
+	tx, err := h.pool.Begin(r.Context())
 	if err != nil {
+		writeAPIError(w, r, http.StatusServiceUnavailable, "DATABASE_UNAVAILABLE", "Could not begin session transaction", true)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	if _, err = tx.Exec(r.Context(), `INSERT INTO sessions(id,user_id,title) VALUES($1,$2,$3)`, id, userID, in.Title); err != nil {
 		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not create session", true)
 		return
 	}
-	h.pool.Exec(r.Context(), `INSERT INTO audit_events(id,actor_user_id,event_type,resource_type,resource_id,outcome,request_id) VALUES($1,$2,'session.create','session',$3,'success',$4)`, mustID(), userID, id, requestID(r))
+	if err = h.writeAuditTx(r, tx, userID, "session.create", "session", &id, "success"); err != nil {
+		writeAPIError(w, r, http.StatusServiceUnavailable, "AUDIT_UNAVAILABLE", "Could not record session creation", true)
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not commit session", true)
+		return
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "title": in.Title, "status": "active", "created_at": time.Now().UTC()})
 }
 
@@ -181,32 +330,64 @@ func (h *coreHandler) listMessages(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	rows, err := h.pool.Query(r.Context(), `SELECT id::text,sequence_no,role,content,status,created_at FROM messages WHERE session_id=$1 AND user_id=$2 ORDER BY sequence_no DESC LIMIT $3`, id, userID, limit)
+	var before int64
+	if raw := r.URL.Query().Get("cursor"); raw != "" {
+		decoded, err := base64.RawURLEncoding.DecodeString(raw)
+		if err != nil || len(decoded) == 0 || len(decoded) > 19 {
+			writeAPIError(w, r, 400, "INVALID_CURSOR", "cursor is invalid", false)
+			return
+		}
+		before, err = strconv.ParseInt(string(decoded), 10, 64)
+		if err != nil || before < 1 {
+			writeAPIError(w, r, 400, "INVALID_CURSOR", "cursor is invalid", false)
+			return
+		}
+	}
+	var rows pgx.Rows
+	var err error
+	if before > 0 {
+		rows, err = h.pool.Query(r.Context(), `SELECT id::text,sequence_no,role,content,status,created_at FROM messages WHERE session_id=$1 AND user_id=$2 AND sequence_no<$3 ORDER BY sequence_no DESC LIMIT $4`, id, userID, before, limit+1)
+	} else {
+		rows, err = h.pool.Query(r.Context(), `SELECT id::text,sequence_no,role,content,status,created_at FROM messages WHERE session_id=$1 AND user_id=$2 ORDER BY sequence_no DESC LIMIT $3`, id, userID, limit+1)
+	}
 	if err != nil {
 		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not retrieve messages", true)
 		return
 	}
 	defer rows.Close()
-	items := make([]map[string]any, 0)
+	type messageItem struct {
+		ID        string    `json:"id"`
+		Sequence  int64     `json:"sequence"`
+		Role      string    `json:"role"`
+		Content   string    `json:"content"`
+		Status    string    `json:"status"`
+		CreatedAt time.Time `json:"created_at"`
+	}
+	items := make([]messageItem, 0, limit+1)
 	for rows.Next() {
-		var mid, role, content, status string
-		var seq int64
-		var created time.Time
-		if err := rows.Scan(&mid, &seq, &role, &content, &status, &created); err != nil {
+		var item messageItem
+		if err := rows.Scan(&item.ID, &item.Sequence, &item.Role, &item.Content, &item.Status, &item.CreatedAt); err != nil {
 			writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not read messages", true)
 			return
 		}
-		items = append(items, map[string]any{"id": mid, "sequence": seq, "role": role, "content": content, "status": status, "created_at": created})
+		items = append(items, item)
 	}
 	if rows.Err() != nil {
 		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not read messages", true)
 		return
 	}
-	// Query newest first for bounded reads, then return chronological order.
+	hasMore := len(items) > limit
+	if hasMore {
+		items = items[:limit]
+	}
+	var nextCursor any
+	if hasMore && len(items) > 0 {
+		nextCursor = base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(items[len(items)-1].Sequence, 10)))
+	}
 	for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
 		items[i], items[j] = items[j], items[i]
 	}
-	writeJSON(w, 200, map[string]any{"items": items, "next_cursor": nil})
+	writeJSON(w, 200, map[string]any{"items": items, "next_cursor": nextCursor})
 }
 
 func (h *coreHandler) createMessage(w http.ResponseWriter, r *http.Request) {
@@ -268,12 +449,44 @@ func (h *coreHandler) createMessage(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not update session", true)
 		return
 	}
+	auditID, err := newID()
+	if err != nil {
+		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not prepare audit event", true)
+		return
+	}
+	if _, err = tx.Exec(r.Context(), `INSERT INTO audit_events(id,actor_user_id,event_type,resource_type,resource_id,outcome,request_id) VALUES($1,$2,'message.exchange','session',$3,'success',$4)`, auditID, userID, sessionID, requestID(r)); err != nil {
+		writeAPIError(w, r, 503, "AUDIT_UNAVAILABLE", "Could not record conversation audit event", true)
+		return
+	}
 	if err = tx.Commit(r.Context()); err != nil {
 		writeAPIError(w, r, 500, "INTERNAL_ERROR", "Could not commit conversation", true)
 		return
 	}
-	h.pool.Exec(r.Context(), `INSERT INTO audit_events(id,actor_user_id,event_type,resource_type,resource_id,outcome,request_id) VALUES($1,$2,'message.exchange','session',$3,'success',$4)`, mustID(), userID, sessionID, requestID(r))
 	writeJSON(w, http.StatusCreated, map[string]any{"user_message_id": userMessageID, "assistant_message_id": assistantMessageID, "status": "complete", "provider": "mock", "response": answer})
+}
+
+func (h *coreHandler) writeAudit(r *http.Request, tx pgx.Tx, actorID, eventType, resourceType string, resourceID *string, outcome string) error {
+	if tx != nil {
+		return h.writeAuditTx(r, tx, actorID, eventType, resourceType, resourceID, outcome)
+	}
+	tx, err := h.pool.Begin(r.Context())
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(r.Context())
+	if err := h.writeAuditTx(r, tx, actorID, eventType, resourceType, resourceID, outcome); err != nil {
+		return err
+	}
+	return tx.Commit(r.Context())
+}
+
+func (h *coreHandler) writeAuditTx(r *http.Request, tx pgx.Tx, actorID, eventType, resourceType string, resourceID *string, outcome string) error {
+	auditID, err := newID()
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(r.Context(), `INSERT INTO audit_events(id,actor_user_id,event_type,resource_type,resource_id,outcome,request_id) VALUES($1,NULLIF($2,'')::uuid,$3,NULLIF($4,''),$5,$6,$7)`, auditID, actorID, eventType, resourceType, resourceID, outcome, requestID(r))
+	return err
 }
 
 func requestID(r *http.Request) string {
