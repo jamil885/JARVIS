@@ -5,6 +5,7 @@ on:
       - 'cmd/**'
       - 'internal/**'
       - 'migrations/**'
+      - 'docs/openapi.yaml'
       - 'go.mod'
       - 'go.sum'
       - '.github/workflows/go-core-ci.yaml'
