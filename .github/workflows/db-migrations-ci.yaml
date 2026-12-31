@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'migrations/**'
+      - 'docs/openapi.yaml'
       - 'internal/migrations/**'
       - 'cmd/jarvis-migrate/**'
       - 'go.mod'
