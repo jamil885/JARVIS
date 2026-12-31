@@ -68,6 +68,7 @@ func createIntegrationIdentity(t *testing.T, pool *pgxpool.Pool) integrationIden
 		t.Fatalf("insert chat session: %v", err)
 	}
 	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM api_rate_limits WHERE bucket_key=$1`, "user:"+userID)
 		_, _ = pool.Exec(context.Background(), `DELETE FROM sessions WHERE user_id=$1`, userID)
 		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, userID)
 	})
@@ -385,5 +386,36 @@ func TestPostgresRateLimitSurvivesHandlerRestart(t *testing.T) {
 	}
 	if count != 6 {
 		t.Fatalf("persisted request_count = %d, want 6", count)
+	}
+}
+
+
+func TestPostgresAuthenticatedUserRateLimit(t *testing.T) {
+	pool := integrationPool(t)
+	identity := createIntegrationIdentity(t, pool)
+	key := "user:" + identity.userID
+	if _, err := pool.Exec(context.Background(), `DELETE FROM api_rate_limits WHERE bucket_key=$1`, key); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewCoreHandler(pool, MockProvider{})
+	for i := 1; i <= 121; i++ {
+		response := integrationRequest(handler, http.MethodGet, "/api/v1/sessions/"+identity.sessionID, identity.token, nil)
+		want := http.StatusOK
+		if i == 121 {
+			want = http.StatusTooManyRequests
+			if response.Header().Get("Retry-After") == "" {
+				t.Fatal("429 response omitted Retry-After")
+			}
+		}
+		if response.Code != want {
+			t.Fatalf("request %d status = %d, want %d: %s", i, response.Code, want, response.Body.String())
+		}
+	}
+	var count int
+	if err := pool.QueryRow(context.Background(), `SELECT request_count FROM api_rate_limits WHERE bucket_key=$1`, key).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 121 {
+		t.Fatalf("persisted user request_count = %d, want 121", count)
 	}
 }
