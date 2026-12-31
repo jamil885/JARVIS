@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -245,5 +246,144 @@ func TestPostgresLoginRateLimitIsAtomicUnderConcurrency(t *testing.T) {
 	}
 	if count != attempts {
 		t.Fatalf("persisted request_count = %d, want %d", count, attempts)
+	}
+}
+
+
+func installAuditFailureTrigger(t *testing.T, pool *pgxpool.Pool, eventType string) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), fmt.Sprintf(`
+		CREATE OR REPLACE FUNCTION jarvis_test_reject_selected_audit() RETURNS trigger AS $$
+		BEGIN
+			IF NEW.event_type = '%s' THEN
+				RAISE EXCEPTION 'forced audit failure';
+			END IF;
+			RETURN NEW;
+		END;
+		$$ LANGUAGE plpgsql
+	`, eventType)); err != nil {
+		t.Fatalf("create audit failure function for %s: %v", eventType, err)
+	}
+	if _, err := pool.Exec(context.Background(), `
+		CREATE TRIGGER jarvis_test_reject_selected_audit
+		BEFORE INSERT ON audit_events FOR EACH ROW
+		EXECUTE FUNCTION jarvis_test_reject_selected_audit()
+	`); err != nil {
+		t.Fatalf("install audit failure trigger for %s: %v", eventType, err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS jarvis_test_reject_selected_audit ON audit_events`)
+		_, _ = pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS jarvis_test_reject_selected_audit()`)
+	})
+}
+
+func TestPostgresLoginAuditFailureIsFailClosed(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := context.Background()
+	userID, err := newID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	passwordHash, err := hashPassword("correct-horse-battery-staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO users(id, username, password_hash) VALUES($1,$2,$3)`, userID, "audit-login-"+userID, passwordHash); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM auth_sessions WHERE user_id=$1`, userID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, userID)
+	})
+	installAuditFailureTrigger(t, pool, "auth.login")
+	handler := NewCoreHandler(pool, MockProvider{})
+	body := []byte(fmt.Sprintf(`{"username":"%s","password":"correct-horse-battery-staple"}`, "audit-login-"+userID))
+	response := integrationRequest(handler, http.MethodPost, "/api/v1/auth/login", "", body)
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("login status = %d, want 503: %s", response.Code, response.Body.String())
+	}
+	var sessions int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM auth_sessions WHERE user_id=$1`, userID).Scan(&sessions); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != 0 {
+		t.Fatalf("auth sessions after failed audit = %d, want 0", sessions)
+	}
+}
+
+func TestPostgresLogoutAuditFailureDoesNotRevokeToken(t *testing.T) {
+	pool := integrationPool(t)
+	identity := createIntegrationIdentity(t, pool)
+	installAuditFailureTrigger(t, pool, "auth.logout")
+	handler := NewCoreHandler(pool, MockProvider{})
+	response := integrationRequest(handler, http.MethodPost, "/api/v1/auth/logout", identity.token, nil)
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("logout status = %d, want 503: %s", response.Code, response.Body.String())
+	}
+	var active bool
+	if err := pool.QueryRow(context.Background(), `
+		SELECT revoked_at IS NULL FROM auth_sessions WHERE token_hash=$1
+	`, tokenDigest(identity.token)).Scan(&active); err != nil {
+		t.Fatal(err)
+	}
+	if !active {
+		t.Fatal("token was revoked despite audit failure")
+	}
+}
+
+func TestPostgresCreateSessionAuditFailureRollsBackSession(t *testing.T) {
+	pool := integrationPool(t)
+	identity := createIntegrationIdentity(t, pool)
+	installAuditFailureTrigger(t, pool, "session.create")
+	handler := NewCoreHandler(pool, MockProvider{})
+	response := integrationRequest(handler, http.MethodPost, "/api/v1/sessions", identity.token, []byte(`{"title":"must rollback"}`))
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("create session status = %d, want 503: %s", response.Code, response.Body.String())
+	}
+	var count int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM sessions WHERE user_id=$1 AND title='must rollback'`, identity.userID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("sessions after failed audit = %d, want 0", count)
+	}
+}
+
+func TestPostgresRateLimitSurvivesHandlerRestart(t *testing.T) {
+	pool := integrationPool(t)
+	const testIP = "198.51.100.45"
+	ctx := context.Background()
+	key := "login:" + testIP
+	if _, err := pool.Exec(ctx, `DELETE FROM api_rate_limits WHERE bucket_key=$1`, key); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM api_rate_limits WHERE bucket_key=$1`, key)
+	})
+	firstHandler := NewCoreHandler(pool, MockProvider{})
+	for i := 0; i < 5; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString(`{"username":"missing","password":"incorrect"}`))
+		req.RemoteAddr = testIP + ":4567"
+		rec := httptest.NewRecorder()
+		firstHandler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d status = %d, want 401", i+1, rec.Code)
+		}
+	}
+	// A fresh handler models a process restart; the counter must remain in PostgreSQL.
+	restartedHandler := NewCoreHandler(pool, MockProvider{})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString(`{"username":"missing","password":"incorrect"}`))
+	req.RemoteAddr = testIP + ":4567"
+	rec := httptest.NewRecorder()
+	restartedHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("first request after handler restart status = %d, want 429", rec.Code)
+	}
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT request_count FROM api_rate_limits WHERE bucket_key=$1`, key).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 6 {
+		t.Fatalf("persisted request_count = %d, want 6", count)
 	}
 }
