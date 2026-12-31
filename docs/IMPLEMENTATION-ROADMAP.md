@@ -55,12 +55,12 @@ Este sprint no amplía el alcance funcional. Cierra las brechas de aceptación d
 
 | Entregable | Estado | Evidencia / pendiente |
 |---|---|---|
-| Auditoría del intercambio de mensajes | Implementado; CI pendiente | El evento `message.exchange` comparte transacción con ambos mensajes. Test PostgreSQL fuerza el fallo de auditoría y verifica rollback; pendiente CI del HEAD actualizado. |
-| Auditoría fail-closed en login/logout/creación de sesión | Implementado; pruebas añadidas | Tests PostgreSQL fuerzan fallos en login exitoso, logout y creación de sesión; verifican 503 y rollback/no revocación. Pendiente CI del HEAD actualizado. |
+| Auditoría del intercambio de mensajes | Implementado; CI verde | El evento `message.exchange` comparte transacción con ambos mensajes. Test PostgreSQL fuerza el fallo de auditoría y verifica rollback; Go Core CI pasó en el HEAD `d5038ff7`.
+| Auditoría fail-closed en login/logout/creación de sesión | Implementado; pruebas añadidas | Tests PostgreSQL cubren login exitoso y denegado, logout y creación de sesión; fuerzan fallos de auditoría y verifican 503 y rollback/no revocación. CI verde en `d5038ff7`; la cobertura adicional de login denegado está añadida en el HEAD actual y requiere su propio CI.
 | Integración PostgreSQL y aislamiento multiusuario | Parcial | Go Core CI levanta PostgreSQL y aplica migraciones; ownership y rollback de auditoría tienen pruebas. Persistencia de rate limit se prueba con un handler nuevo (simulación de reinicio de proceso), no con reinicio real de PostgreSQL. |
 | Rate limiting persistente y límites de request | Parcial | Login: 5/min por IP; rutas autenticadas: 120/min por usuario. Contadores PostgreSQL atómicos, Retry-After y pruebas de concurrencia, persistencia tras recrear handler y límite autenticado. La limpieza elimina buckets inactivos con más de 24 horas cada 100 solicitudes; test PostgreSQL verifica la eliminación. |
-| Paginación por cursor opaco | Implementado; CI pendiente | Prueba PostgreSQL recorre dos páginas, verifica secuencias y cursor terminal. El cursor no es un token de autorización; ownership sigue aplicándose en SQL. |
-| Validación automática OpenAPI / contratos | Implementada; CI pendiente | API CI instala `openapi-spec-validator` y valida `docs/openapi.yaml` en cada ejecución. |
+| Paginación por cursor opaco | Implementado; CI verde | Prueba PostgreSQL recorre dos páginas, verifica secuencias y cursor terminal. El cursor no es un token de autorización; ownership sigue aplicándose en SQL.
+| Validación automática OpenAPI / contratos | Implementada; CI verde | API CI instala `openapi-spec-validator` y valida `docs/openapi.yaml` en cada ejecución.
 | Validación Windows 11/WSL2 | Pendiente | Requiere ejecución en el equipo destino. |
 
 No se declara Sprint 1.1 completo hasta que las pruebas nuevas pasen en CI, se defina la limpieza de buckets y se complete la validación Windows 11/WSL2 en el equipo destino.
