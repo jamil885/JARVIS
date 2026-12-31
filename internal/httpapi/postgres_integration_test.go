@@ -418,7 +418,6 @@ func TestPostgresAuthenticatedUserRateLimit(t *testing.T) {
 	}
 }
 
-
 func TestPostgresRateLimitBucketCleanup(t *testing.T) {
 	pool := integrationPool(t)
 	ctx := context.Background()
